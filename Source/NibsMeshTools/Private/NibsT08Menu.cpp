@@ -10,6 +10,7 @@
 #include "Modules/ModuleManager.h"
 #include "NibsT08Audit.h"
 #include "NibsT08ColorTable.h"
+#include "NibsT08SlotLayout.h"
 #include "ToolMenus.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogNibsT08Menu, Log, All);
@@ -96,6 +97,38 @@ namespace
 		UNibsT08ColorTableLibrary::OpenColorTableDir();
 	}
 
+	/** T-08.3：预演选中网格的槽位布局（只读） */
+	void RunBuildSlotLayoutSelection()
+	{
+		FNibsT08SlotLayoutOptions Options;
+		FNibsT08SlotLayoutResult Result;
+		UNibsT08SlotLayoutLibrary::BuildSlotLayoutsForSelected(Options, Result);
+		ShowMessage(Result.Message);
+	}
+
+	/** T-08.3：预演当前目录下全部网格的槽位布局（只读） */
+	void RunBuildSlotLayoutCurrentPath()
+	{
+		FContentBrowserModule& ContentBrowserModule = FModuleManager::LoadModuleChecked<FContentBrowserModule>(TEXT("ContentBrowser"));
+		TArray<FString> CurrentPaths;
+		ContentBrowserModule.Get().GetSelectedPathViewFolders(CurrentPaths);
+		if (CurrentPaths.Num() == 0)
+		{
+			ShowMessage(TEXT("内容浏览器左侧目录树没有选中目录"));
+			return;
+		}
+
+		FNibsT08SlotLayoutOptions Options;
+		FNibsT08SlotLayoutResult Result;
+		UNibsT08SlotLayoutLibrary::BuildSlotLayoutsForContentPath(CurrentPaths[0], Options, Result);
+		ShowMessage(Result.Message);
+	}
+
+	void RunOpenSlotLayoutDir()
+	{
+		UNibsT08SlotLayoutLibrary::OpenSlotLayoutDir();
+	}
+
 	void RegisterMenusInternal()
 	{
 		UToolMenus* Menus = UToolMenus::Get();
@@ -162,6 +195,27 @@ namespace
 			FText::FromString(TEXT("打开 Saved/NibsT08/ColorTables，手改 JSON 后回到编辑器执行\"应用颜色表校正\"")),
 			FSlateIcon(),
 			FUIAction(FExecuteAction::CreateStatic(&RunOpenColorTableDir)));
+
+		Section.AddMenuEntry(
+			TEXT("NibsT083SlotLayoutSelection"),
+			FText::FromString(TEXT("NIBS T-08.3 槽位布局预演：选中资产")),
+			FText::FromString(TEXT("按（颜色，原槽语义）预演材质槽重组：只读，输出每 LOD 的新槽位、面数、来源槽与重组前后 Section 数到 Saved/NibsT08/SlotLayouts")),
+			FSlateIcon(),
+			FUIAction(FExecuteAction::CreateStatic(&RunBuildSlotLayoutSelection)));
+
+		Section.AddMenuEntry(
+			TEXT("NibsT083SlotLayoutCurrentPath"),
+			FText::FromString(TEXT("NIBS T-08.3 槽位布局预演：当前目录")),
+			FText::FromString(TEXT("递归预演内容浏览器当前目录下全部网格的槽位布局，颜色表缺失时按默认参数自动生成")),
+			FSlateIcon(),
+			FUIAction(FExecuteAction::CreateStatic(&RunBuildSlotLayoutCurrentPath)));
+
+		Section.AddMenuEntry(
+			TEXT("NibsT083OpenSlotLayoutDir"),
+			FText::FromString(TEXT("NIBS T-08.3 打开槽位布局目录")),
+			FText::FromString(TEXT("打开 Saved/NibsT08/SlotLayouts，查看预演 JSON / CSV")),
+			FSlateIcon(),
+			FUIAction(FExecuteAction::CreateStatic(&RunOpenSlotLayoutDir)));
 
 		UE_LOG(LogNibsT08Menu, Log, TEXT("[NibsT08] 已注册菜单：Tools > NIBS > T-08 审计入口"));
 	}

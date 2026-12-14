@@ -67,4 +67,10 @@ public:
 	/** 打开颜色表目录 */
 	UFUNCTION(BlueprintCallable, Category = "NIBS|T08", meta = (DisplayName = "T-08.2 打开颜色表目录"))
 	static void OpenColorTableDir();
+
+	/** 按资产路径找已落盘的颜色表 JSON（不存在返回空串）；命名规则与生成时一致 */
+	static FString FindColorTableJsonPath(const FString& AssetPath);
+
+	/** 读取资产对应的颜色表 JSON（不做校正） */
+	static bool LoadColorTableForAsset(const FString& AssetPath, FNibsT08ColorTable& OutTable);
 };

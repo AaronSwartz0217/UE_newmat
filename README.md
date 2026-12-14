@@ -59,9 +59,22 @@ CSV 字段：`AssetPath, AssetType, LODCount, UVChannels, Slots, SlotNames, NonO
 
 JSON 字段名是 lowerCamelCase（`assetPath`、`colors`、`overrides`、`bExcluded` 等），可直接用文本编辑器手改。
 
+### T-08.3 材质槽重组（预演已完成，只读）
+
+- 模块文件：`Public/NibsT08SlotLayout.h` + `Private/NibsT08SlotLayout.cpp`（蓝图库 `UNibsT08SlotLayoutLibrary`）；同时把审计与颜色表共用的采样 / UV 来源 / 材质槽信息抽到 `Private/NibsT08Internal.h/.cpp`；
+- 入口：`Tools > NIBS > NIBS T-08.3 槽位布局预演：选中资产 / 当前目录 / 打开槽位布局目录`；
+- 分组键 = **（量化后颜色，原材质槽语义）**：透明 / 遮罩 / 双面语义跟着原槽走，同色同语义的多个原槽合并，避免透明面被改成不透明；
+- 语义标签：`Opaque / Masked / Translucent / Additive / Modulate / AlphaComposite`，双面追加 `_TwoSided`，取不到材质时为 `Unknown`；
+- 槽名：`<颜色表槽名>_<语义>`，例如 `T08_C03_020202_Opaque`，与颜色表的人工改名联动；
+- 逐 LOD 归色：UV 优先取网格描述三角形 UV，取不到回退渲染数据顶点缓冲；每面按 UV 中心重采样调色板，匹配到颜色表最近色（超出量化容差会记录提示）；骨骼网格的原槽按 `FSkelMeshRenderSection.MaterialIndex` 归属，静态网格按 PolygonGroup 的 `MaterialSlotName` 归属；
+- 输出：每 LOD 的新槽位（序号、槽名、颜色、语义、面数、占比、来源槽与各自面数）、重组前后 Section 数、未归类面数、排除色面数；落盘 `Saved/NibsT08/SlotLayouts/<资产名>_slot_layout.json` + `.csv`；
+- 阈值告警：最大重组段数 > 8 记「超过推荐」，> 16 记「超过可行」，提示先合并颜色；
+- 颜色表即输入：已落盘的 T-08.2 颜色表（含人工校正）优先使用，缺失时按默认参数自动生成一次；
+- 预演只读：不写资产、不建材质；T-08.4 才生成父材质与纯色 MI；
+- 冒烟（Mushroom_SK，单槽 `lambert1`）：7 色 → 7 槽，Section 1 → 7，占比合计 1.0；颜色表排除 1 色 + 合并 1 色后 → 5 槽 + 1 个排除分组（46 面保留原槽），Section 1 → 5，语义保持为真，资产文件未被改动。
+
 ### 后续
 
-- T-08.3 材质槽重组（按颜色 + 原槽语义，预演优先）
 - T-08.4 父材质与纯色 MI（父材质 ≤ 3 变体，MI 全局按颜色去重）
 - T-08.5 UV0 重展开（per-corner，不增删顶点）
 - T-08.6 提交与批次回退（备份 + 单行 JSONL）

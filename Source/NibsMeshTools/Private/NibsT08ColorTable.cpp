@@ -8,10 +8,13 @@
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "NibsT08Audit.h"
+#include "NibsT08Internal.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogNibsT08Table, Log, All);
+
+using namespace NibsT08;
 
 namespace
 {
@@ -20,58 +23,6 @@ namespace
 	FString GetColorTableDirInternal()
 	{
 		return FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("NibsT08"), TEXT("ColorTables"));
-	}
-
-	FString CsvQuote(const FString& In)
-	{
-		return FString::Printf(TEXT("\"%s\""), *In.Replace(TEXT("\""), TEXT("\"\"")));
-	}
-
-	/** 统一成 #RRGGBB；非法返回空串（支持 #RGB 简写与不带 # 的写法） */
-	FString NormalizeHex(const FString& In)
-	{
-		FString Hex = In.TrimStartAndEnd();
-		Hex.RemoveFromStart(TEXT("#"));
-		Hex.RemoveFromStart(TEXT("0x"));
-		Hex.RemoveFromStart(TEXT("0X"));
-
-		if (Hex.Len() == 3)
-		{
-			FString Expanded;
-			Expanded.Reserve(6);
-			for (const TCHAR Ch : Hex)
-			{
-				Expanded.AppendChar(Ch);
-				Expanded.AppendChar(Ch);
-			}
-			Hex = Expanded;
-		}
-
-		Hex.ToUpperInline();
-		if (Hex.Len() != 6)
-		{
-			return FString();
-		}
-		for (const TCHAR Ch : Hex)
-		{
-			if (!FChar::IsHexDigit(Ch))
-			{
-				return FString();
-			}
-		}
-		return FString::Printf(TEXT("#%s"), *Hex);
-	}
-
-	FLinearColor HexToLinearColor(const FString& NormalizedHex)
-	{
-		if (NormalizedHex.Len() != 7)
-		{
-			return FLinearColor::Black;
-		}
-		const int32 R = static_cast<int32>(FParse::HexNumber(*NormalizedHex.Mid(1, 2)));
-		const int32 G = static_cast<int32>(FParse::HexNumber(*NormalizedHex.Mid(3, 2)));
-		const int32 B = static_cast<int32>(FParse::HexNumber(*NormalizedHex.Mid(5, 2)));
-		return FLinearColor::FromSRGBColor(FColor(static_cast<uint8>(R), static_cast<uint8>(G), static_cast<uint8>(B)));
 	}
 
 	/** 自动槽名形如 T08_C01_FFAA00；用户手改的名字不会被覆盖 */
@@ -763,4 +714,43 @@ void UNibsT08ColorTableLibrary::OpenColorTableDir()
 	const FString Dir = GetColorTableDirInternal();
 	IFileManager::Get().MakeDirectory(*Dir, true);
 	FPlatformProcess::ExploreFolder(*Dir);
+}
+
+FString UNibsT08ColorTableLibrary::FindColorTableJsonPath(const FString& AssetPath)
+{
+	if (AssetPath.IsEmpty())
+	{
+		return FString();
+	}
+
+	const FString AssetName = FPaths::GetBaseFilename(AssetPath);
+	const FString BaseDir = GetColorTableDirInternal();
+	const FString BasePath = FPaths::Combine(BaseDir, SanitizeFileName(AssetName) + ColorTableFileSuffix);
+
+	// 与生成时一致：先按资产名，同名不同资产再用 CRC 后缀
+	const FString DirectJson = BasePath + TEXT(".json");
+	FNibsT08ColorTable Loaded;
+	if (IFileManager::Get().FileExists(*DirectJson) && LoadTableFile(DirectJson, Loaded) && Loaded.AssetPath == AssetPath)
+	{
+		return DirectJson;
+	}
+
+	const FString HashedJson = FString::Printf(TEXT("%s_%08X.json"), *BasePath, FCrc::StrCrc32(*AssetPath));
+	if (IFileManager::Get().FileExists(*HashedJson))
+	{
+		return HashedJson;
+	}
+
+	return FString();
+}
+
+bool UNibsT08ColorTableLibrary::LoadColorTableForAsset(const FString& AssetPath, FNibsT08ColorTable& OutTable)
+{
+	OutTable = FNibsT08ColorTable();
+	const FString JsonPath = FindColorTableJsonPath(AssetPath);
+	if (JsonPath.IsEmpty())
+	{
+		return false;
+	}
+	return LoadTableFile(JsonPath, OutTable);
 }

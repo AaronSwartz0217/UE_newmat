@@ -18,6 +18,8 @@ public class NibsMeshTools : ModuleRules
 			"UnrealEd",
 			// 网格描述读写（UV 按 triangle -> FUVID 存放）
 			"MeshDescription",
+			// 静态网格网格描述的 PolygonGroup 材质槽名（T-08.3）
+			"StaticMeshDescription",
 			"AssetRegistry",
 			"ContentBrowser",
 			"Slate",

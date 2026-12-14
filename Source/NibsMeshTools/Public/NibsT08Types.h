@@ -330,3 +330,221 @@ struct FNibsT08ColorTableResult
 	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
 	FString Message;
 };
+
+/** T-08.3 重组分组里的一个来源材质槽 */
+USTRUCT(BlueprintType)
+struct FNibsT08SlotSource
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 MaterialSlotIndex = -1;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString SlotName;
+
+	/** 原槽语义（Opaque / Masked / Translucent，双面追加 _TwoSided） */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString Semantic;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 FaceCount = 0;
+};
+
+/**
+ * T-08.3 一个重组后的材质槽（对应一个 PolygonGroup / Section）。
+ * 分组键 =（量化颜色，原材质槽语义），同色同语义的多个原槽会合并。
+ */
+USTRUCT(BlueprintType)
+struct FNibsT08SlotGroup
+{
+	GENERATED_BODY()
+
+	/** 重组后的槽序号，按颜色表顺序 + 语义排序 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 NewSlotIndex = 0;
+
+	/** 稳定槽名：<颜色表槽名>_<语义>，例如 T08_C03_020202_Opaque */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString SlotName;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString ColorHex;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FLinearColor LinearColor = FLinearColor::Black;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString Semantic;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 FaceCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	float FaceRatio = 0.0f;
+
+	/** 该颜色被人工排除：保留数据，本次预演不重建该槽 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	bool bExcludedColor = false;
+
+	/** 语义是否与该组所有来源槽一致（分组正确性的自检） */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	bool bSemanticPreserved = true;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 SourceSlotCount = 0;
+
+	/** 来源槽名（| 分隔） */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString SourceSlots;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	TArray<FNibsT08SlotSource> Sources;
+};
+
+/** T-08.3 单个 LOD 的槽位布局（预演，不改资产） */
+USTRUCT(BlueprintType)
+struct FNibsT08LODSlotLayout
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 LodIndex = 0;
+
+	/** UV 来源：MeshDescription / RenderData */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString UvSource;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 TriangleCount = 0;
+
+	/** 成功归入某个颜色的三角形数 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 AssignedTriangles = 0;
+
+	/** 无 UV 或采样失败，未归类的三角形数 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 UnmappedTriangles = 0;
+
+	/** 重组前该 LOD 的 Section 数（渲染数据为准，取不到时按用到的原槽数） */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 SectionCountBefore = 0;
+
+	/** 重组后需要新建的 Section 数（不含被排除颜色的分组） */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 SectionCountAfter = 0;
+
+	/** 被排除颜色覆盖的面数（这些面保留原槽，不计入重组后 Section 数） */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 ExcludedFaces = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	TArray<FNibsT08SlotGroup> Groups;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString Warnings;
+};
+
+/** T-08.3 资产级槽位布局（预演，不改资产） */
+USTRUCT(BlueprintType)
+struct FNibsT08SlotLayout
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 FormatVersion = 1;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString AssetPath;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString AssetName;
+
+	/** SkeletalMesh / StaticMesh */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString AssetType;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString PaletteTexture;
+
+	/** 颜色表有效颜色数（应用校正后） */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 ColorCount = 0;
+
+	/** 各 LOD 重组后 Section 数的最大值 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 MaxSlotCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	bool bExceedsRecommended = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	bool bExceedsFeasible = false;
+
+	/** 全部 LOD 的语义保持检查是否通过 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	bool bSemanticsPreserved = true;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	TArray<FNibsT08LODSlotLayout> Lods;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString JsonPath;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString CsvPath;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString Message;
+};
+
+/** T-08.3 预演参数 */
+USTRUCT(BlueprintType)
+struct FNibsT08SlotLayoutOptions
+{
+	GENERATED_BODY()
+
+	/** 推荐段数上限，超过给出提示（文档口径：≤8 推荐） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	int32 MaxRecommendedSlots = 8;
+
+	/** 可行段数上限，超过建议先提高颜色量化或排除颜色（文档口径：>16 不建议） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	int32 MaxFeasibleSlots = 16;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	bool bWriteCsv = true;
+
+	/** 输出目录；为空则为 Saved/NibsT08/SlotLayouts */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	FString OutputDirOverride;
+};
+
+/** T-08.3 批量预演结果 */
+USTRUCT(BlueprintType)
+struct FNibsT08SlotLayoutResult
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	TArray<FNibsT08SlotLayout> Layouts;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 LayoutCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 SkippedCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 MaxSlotCount = 0;
+
+	/** 超过推荐 / 可行阈值的资产数 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 OverRecommendedCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString OutputDir;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString Message;
+};
