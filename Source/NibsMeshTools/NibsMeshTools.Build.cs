@@ -26,7 +26,10 @@ public class NibsMeshTools : ModuleRules
 			"InputCore",
 			"ApplicationCore",
 			"RHI",
-			"RenderCore"
+			"RenderCore",
+			// T-08.2 颜色表落盘（可手改 JSON）与读回
+			"Json",
+			"JsonUtilities"
 		});
 	}
 }

@@ -26,6 +26,14 @@ struct FNibsT08ColorBin
 	/** 占该 LOD 总面数的比例 */
 	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
 	float FaceRatio = 0.0f;
+
+	/** 稳定材质槽名（T-08.3 建材质时使用），形如 T08_C01_FFAA00 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString SlotName;
+
+	/** 人工校正里被排除的颜色：保留数据但不计入颜色数与占比 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	bool bExcluded = false;
 };
 
 /** 单个 LOD 的审计结果 */
@@ -183,6 +191,141 @@ struct FNibsT08AuditResult
 
 	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
 	int32 PixelUVMeshCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString Message;
+};
+
+/**
+ * T-08.2 一条人工校正规则（JSON 里手改）。
+ * 颜色支持 #RRGGBB / RRGGBB / #RGB 三种写法。
+ * Action：
+ *   merge   —— From 的面数并入 To，From 消失
+ *   replace —— From 改色成 To（撞到已有的 To 时自动合并）
+ *   exclude —— From 不参与输出（保留数据，颜色数与占比不计）
+ */
+USTRUCT(BlueprintType)
+struct FNibsT08ColorOverride
+{
+	GENERATED_BODY()
+
+	/** 被处理的原色 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	FString From;
+
+	/** 目标颜色（merge / replace 使用） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	FString To;
+
+	/** merge / replace / exclude */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	FString Action = TEXT("merge");
+
+	/** 备注，不参与计算 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	FString Note;
+};
+
+/**
+ * T-08.2 颜色表：落盘为 Saved/NibsT08/ColorTables/<资产名>_color_table.json，
+ * 可手工编辑 Colors / Overrides 后重新"应用校正"。
+ * Hex 是唯一权威颜色值，LinearColor / FaceRatio / SlotName 都会在应用校正时重算。
+ */
+USTRUCT(BlueprintType)
+struct FNibsT08ColorTable
+{
+	GENERATED_BODY()
+
+	/** JSON 结构版本，便于以后迁移 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 FormatVersion = 1;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString AssetPath;
+
+	/** 资产名，同时决定 JSON 文件名 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString AssetName;
+
+	/** SkeletalMesh / StaticMesh */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString AssetType;
+
+	/** 取色用的调色板贴图 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString PaletteTexture;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 ColorQuantizeTolerance = 6;
+
+	/** 生成颜色表时使用的 LOD（当前固定 0） */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 LodIndex = 0;
+
+	/** 该 LOD 的三角形总数 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 TotalFaces = 0;
+
+	/** 应用校正后的有效颜色数（不含 excluded） */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 ColorCount = 0;
+
+	/** 应用校正后的有效面数（不含 excluded） */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 ActiveFaceCount = 0;
+
+	/** LOD0 像素点 UV 面占比，用于快速判断该表是否值得做 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	float PixelFaceRatio = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString Verdict;
+
+	/** 是否存在人工校正（写入了 Overrides） */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	bool bManualAdjusted = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	TArray<FNibsT08ColorBin> Colors;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	TArray<FNibsT08ColorOverride> Overrides;
+
+	/** 运行期字段，不写入 JSON */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString JsonPath;
+
+	/** 运行期字段，不写入 JSON */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString CsvPath;
+
+	/** 运行期字段，不写入 JSON */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString Message;
+};
+
+/** 批量颜色表结果 */
+USTRUCT(BlueprintType)
+struct FNibsT08ColorTableResult
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	TArray<FNibsT08ColorTable> Tables;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 TableCount = 0;
+
+	/** 所有表有效颜色数之和 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 TotalColorCount = 0;
+
+	/** 无法生成/读取的表数量 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 SkippedCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString OutputDir;
 
 	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
 	FString Message;

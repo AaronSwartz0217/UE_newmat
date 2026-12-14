@@ -9,6 +9,7 @@
 #include "Misc/MessageDialog.h"
 #include "Modules/ModuleManager.h"
 #include "NibsT08Audit.h"
+#include "NibsT08ColorTable.h"
 #include "ToolMenus.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogNibsT08Menu, Log, All);
@@ -55,6 +56,46 @@ namespace
 		UNibsT08AuditLibrary::OpenAuditOutputDir();
 	}
 
+	/** T-08.2：为选中的网格生成颜色表 JSON */
+	void RunBuildColorTableSelection()
+	{
+		FNibsT08AuditOptions Options;
+		FNibsT08ColorTableResult Result;
+		UNibsT08ColorTableLibrary::BuildColorTablesForSelected(Options, Result);
+		ShowMessage(Result.Message);
+	}
+
+	/** T-08.2：为当前目录下全部网格生成颜色表 JSON */
+	void RunBuildColorTableCurrentPath()
+	{
+		FContentBrowserModule& ContentBrowserModule = FModuleManager::LoadModuleChecked<FContentBrowserModule>(TEXT("ContentBrowser"));
+		TArray<FString> CurrentPaths;
+		ContentBrowserModule.Get().GetSelectedPathViewFolders(CurrentPaths);
+		if (CurrentPaths.Num() == 0)
+		{
+			ShowMessage(TEXT("内容浏览器左侧目录树没有选中目录"));
+			return;
+		}
+
+		FNibsT08AuditOptions Options;
+		FNibsT08ColorTableResult Result;
+		UNibsT08ColorTableLibrary::BuildColorTablesForContentPath(CurrentPaths[0], Options, Result);
+		ShowMessage(Result.Message);
+	}
+
+	/** T-08.2：对颜色表目录下全部 JSON 应用人工校正 */
+	void RunApplyColorTableOverrides()
+	{
+		FNibsT08ColorTableResult Result;
+		UNibsT08ColorTableLibrary::ApplyColorTableOverridesInDir(UNibsT08ColorTableLibrary::GetColorTableDir(), true, Result);
+		ShowMessage(Result.Message);
+	}
+
+	void RunOpenColorTableDir()
+	{
+		UNibsT08ColorTableLibrary::OpenColorTableDir();
+	}
+
 	void RegisterMenusInternal()
 	{
 		UToolMenus* Menus = UToolMenus::Get();
@@ -93,6 +134,34 @@ namespace
 			FText::FromString(TEXT("打开 Saved/NibsT08，查看审计 CSV 与颜色表")),
 			FSlateIcon(),
 			FUIAction(FExecuteAction::CreateStatic(&RunOpenOutputDir)));
+
+		Section.AddMenuEntry(
+			TEXT("NibsT082BuildColorTableSelection"),
+			FText::FromString(TEXT("NIBS T-08.2 颜色表：选中资产")),
+			FText::FromString(TEXT("把选中网格的颜色落盘为 Saved/NibsT08/ColorTables/<资产名>_color_table.json（同名 CSV），保留已有 JSON 中的人工校正")),
+			FSlateIcon(),
+			FUIAction(FExecuteAction::CreateStatic(&RunBuildColorTableSelection)));
+
+		Section.AddMenuEntry(
+			TEXT("NibsT082BuildColorTableCurrentPath"),
+			FText::FromString(TEXT("NIBS T-08.2 颜色表：当前目录")),
+			FText::FromString(TEXT("递归为内容浏览器当前目录下全部网格生成颜色表，取不到颜色的资产会跳过")),
+			FSlateIcon(),
+			FUIAction(FExecuteAction::CreateStatic(&RunBuildColorTableCurrentPath)));
+
+		Section.AddMenuEntry(
+			TEXT("NibsT082ApplyColorTableOverrides"),
+			FText::FromString(TEXT("NIBS T-08.2 应用颜色表校正")),
+			FText::FromString(TEXT("读取颜色表目录下全部 JSON，按 Overrides 应用 merge / replace / exclude 并重算颜色数、占比与槽名，然后回写 JSON 与 CSV")),
+			FSlateIcon(),
+			FUIAction(FExecuteAction::CreateStatic(&RunApplyColorTableOverrides)));
+
+		Section.AddMenuEntry(
+			TEXT("NibsT082OpenColorTableDir"),
+			FText::FromString(TEXT("NIBS T-08.2 打开颜色表目录")),
+			FText::FromString(TEXT("打开 Saved/NibsT08/ColorTables，手改 JSON 后回到编辑器执行\"应用颜色表校正\"")),
+			FSlateIcon(),
+			FUIAction(FExecuteAction::CreateStatic(&RunOpenColorTableDir)));
 
 		UE_LOG(LogNibsT08Menu, Log, TEXT("[NibsT08] 已注册菜单：Tools > NIBS > T-08 审计入口"));
 	}

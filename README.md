@@ -42,9 +42,25 @@ CSV 字段：`AssetPath, AssetType, LODCount, UVChannels, Slots, SlotNames, NonO
 
 `Verdict` 取值：`PixelUV` / `Mixed` / `Normal` / `NoUV`。
 
+### T-08.2 颜色表落盘与人工校正（已完成，只读）
+
+- 模块文件：`Public/NibsT08ColorTable.h` + `Private/NibsT08ColorTable.cpp`（蓝图库 `UNibsT08ColorTableLibrary`），类型扩展在 `NibsT08Types.h`；
+- 入口：`Tools > NIBS > NIBS T-08.2 颜色表：选中资产 / 当前目录 / 应用颜色表校正 / 打开颜色表目录`；
+- 落盘：`Saved/NibsT08/ColorTables/<资产名>_color_table.json`，同名 `.csv` 便于表格查看；同名不同路径的资产自动追加 8 位 CRC 后缀，避免互相覆盖；
+- 复用 T-08.1 审计（同一次扫描、同一量化口径）生成资产级颜色表：`assetPath / paletteTexture / colorQuantizeTolerance / lodIndex / totalFaces / pixelFaceRatio / verdict / colors[] / overrides[]`；
+- 颜色桶字段：`hex`（唯一权威值）、`linearColor`（每次应用校正按 hex 重算）、`faceCount`、`faceRatio`、`slotName`、`bExcluded`；
+- 人工校正：手改 JSON 的 `overrides[]`，`action` 支持
+  - `merge`：From 的面数并入 To，From 消失；
+  - `replace`：From 改色成 To，撞上已有 To 时自动合并；
+  - `exclude`：保留数据但不计入颜色数与占比；
+- 应用校正后重算：有效颜色数 `colorCount`、有效面数 `activeFaceCount`、逐色占比（排除色不计入分母）、稳定槽名 `T08_C01_FFAA00`（用户手改的槽名保留，自动名重排）；
+- 再次生成同一资产的颜色表时会保留已有 JSON 的 `overrides`、手改槽名与排除标记，方便调完量化容差后重跑；
+- 冒烟（Mushroom_SK，7 色）：生成 → 手改「次小色排除 + 最小色并入最大色」→ 应用校正，颜色 7 → 5（排除 1），占比合计 1.0，槽名无重复，JSON 回写保留校正规则，资产文件未被改动。
+
+JSON 字段名是 lowerCamelCase（`assetPath`、`colors`、`overrides`、`bExcluded` 等），可直接用文本编辑器手改。
+
 ### 后续
 
-- T-08.2 取色与颜色量化（颜色表落到资产级、支持人工校正）
 - T-08.3 材质槽重组（按颜色 + 原槽语义，预演优先）
 - T-08.4 父材质与纯色 MI（父材质 ≤ 3 变体，MI 全局按颜色去重）
 - T-08.5 UV0 重展开（per-corner，不增删顶点）
