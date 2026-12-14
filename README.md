@@ -87,9 +87,25 @@ JSON 字段名是 lowerCamelCase（`assetPath`、`colors`、`overrides`、`bExcl
 - 预演只读：`bCreateAssets` 默认 false，预演不写任何资产；菜单里的「生成纯色材质」会先弹确认框；
 - 冒烟：允许根之外的 `/Game/MonsterForSurvivalGame` 被直接拒绝（返回空）；`/Game/RPGMonsterWave2PBR` 预演得到 11 个网格 / 1 个 Opaque 变体 / 86 个唯一色，未创建资产；在 `NibsT08/SmokeTest` 下真实创建 1 个父材质 + 12 个 MI（BaseColor 与颜色表一致）后已清理，源网格未被改动。
 
+### T-08.5 材质槽重建（已实现并在测试副本上跑通）
+
+- 模块文件：`Public/NibsT08Apply.h` + `Private/NibsT08Apply.cpp`（蓝图库 `UNibsT08ApplyLibrary`）；
+- 入口：`Tools > NIBS > NIBS T-08.5 槽位重建探测：当前目录`、`应用纯色槽位：当前目录`、`打开报告目录`；
+- 做法：逐面用旧 UV0（纹素中心）从调色板取色 → 归到颜色表最近色 → 按 **（颜色，原槽语义）** 重建网格描述的 PolygonGroup 与材质槽 → 每槽挂 T-08.4 生成的 `MI_Flat_<HEX>` → `CommitMeshDescription` + 重建 LOD/渲染数据 + 保存；
+- 安全边界：只允许改 `SandboxRoot`（默认 `/Game/NibsT08Sandbox`）下的网格，且必须在允许写入根内；探测默认只读，应用前弹确认；
+- 报告：`Saved/NibsT08/ApplyReports/T08_Apply_<目录>_<时间>[_dryrun].json/.csv`，逐 LOD 列出槽名、颜色、语义、面数、Section 前后数量、材质路径、是否已提交；
+- 关键实测结论（决定了实现路径）：
+  - 这些怪物的 **LOD0 是网格描述按 `PercentTriangles=0.5` 简化生成的**（网格描述 4794 面 → 渲染 2396 面），所以改造必须落在网格描述上，提交后引擎按同一套简化设置重建；
+  - 只改 `FSkeletalMeshLODModel` 不持久：编辑器 `Build()` 会从网格描述重建（或命中 DDC 覆盖 Sections），改完重开就回退；
+  - 骨骼网格的网格描述没有静态网格那套三角形 UV 索引，UV 要按 **vertex instance** 属性读（`GetVertexInstanceUVs()`），这是 T-08.1~08.3 之前回退渲染数据的原因，已修正 `FMeshDescriptionUVSource`；
+  - PolygonGroup 的 ID 必须与材质槽下标一一对应（提交时 `Face.MatIndex` 用的是 GroupID 的值），实现里复用原组 ID、按需补建、从尾部删除，保证 `0..N-1` 连续；
+  - LOD0 简化会吃掉面数过少的小色块，Section 数可能比色数少 1（实测 LizardWarrior_SK 14 色 → 13 个 Section），只提示不拦；
+- 实测（`/Game/NibsT08Sandbox/RPGMonsterWave2PBR`，11 个怪物副本）：11/11 全部 1 槽 → 7~20 槽（合计 152 槽），材质全部指向 `MI_Flat_<HEX>`，新进程重新加载后 Section 与槽保持不变；源目录 11 个网格 mtime 全部未变。
+
 ### 后续
 
-- T-08.5 UV0 重展开（per-corner，不增删顶点）
+- T-08.5b UV0 重展开（per-corner，不增删顶点；网格描述已确认带 UV0）
 - T-08.6 提交与批次回退（备份 + 单行 JSONL）
 - T-08.7 面板与报告（内置回退入口）
+
 

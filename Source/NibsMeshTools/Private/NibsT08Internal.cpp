@@ -1,4 +1,4 @@
-#include "NibsT08Internal.h"
+﻿#include "NibsT08Internal.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetRegistry/IAssetRegistry.h"
@@ -16,6 +16,7 @@
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "Rendering/StaticMeshVertexBuffer.h"
 #include "RHIFeatureLevel.h"
+#include "StaticMeshAttributes.h"
 
 namespace NibsT08
 {
@@ -254,9 +255,11 @@ namespace NibsT08
 			return;
 		}
 
-		const FMeshConstAttributes Attributes(Mesh);
-		const TTriangleAttributesConstRef<TArrayView<FUVID>> TriangleUVs = Attributes.GetTriangleUVIndices();
-		if (!TriangleUVs.IsValid() || TriangleUVs.GetNumChannels() <= 0)
+		// UV 在网格描述里是「顶点实例」属性（MeshAttribute::VertexInstance::TextureCoordinate），
+		// 骨骼网格的网格描述没有静态网格那套三角形 UV 索引，所以这里按 vertex instance 直接取，
+		// 静态网格与骨骼网格都适用。
+		const FStaticMeshConstAttributes Attributes(Mesh);
+		if (!Attributes.GetVertexInstanceUVs().IsValid() || Attributes.GetVertexInstanceUVs().GetNumChannels() <= 0)
 		{
 			return;
 		}
@@ -275,22 +278,22 @@ namespace NibsT08
 			return false;
 		}
 
-		const FMeshConstAttributes Attributes(Mesh);
-		const TUVAttributesConstRef<FVector2f> UVAttribute = Attributes.GetUVCoordinates(0);
-		const TTriangleAttributesConstRef<TArrayView<FUVID>> TriangleUVs = Attributes.GetTriangleUVIndices();
-		const TArrayView<const FUVID> UVIds = TriangleUVs.Get(TriangleIDs[TriangleIndex]);
-		if (UVIds.Num() < 3)
+		const TArrayView<const FVertexInstanceID> Instances = Mesh.GetTriangleVertexInstances(TriangleIDs[TriangleIndex]);
+		if (Instances.Num() < 3)
+		{
+			return false;
+		}
+
+		const FStaticMeshConstAttributes Attributes(Mesh);
+		const TVertexInstanceAttributesConstRef<FVector2f> VertexInstanceUVs = Attributes.GetVertexInstanceUVs();
+		if (!VertexInstanceUVs.IsValid())
 		{
 			return false;
 		}
 
 		for (int32 Corner = 0; Corner < 3; ++Corner)
 		{
-			if (!Mesh.IsUVValid(UVIds[Corner], 0))
-			{
-				return false;
-			}
-			OutUVs[Corner] = UVAttribute.Get(UVIds[Corner]);
+			OutUVs[Corner] = VertexInstanceUVs.Get(Instances[Corner], 0);
 		}
 		return true;
 	}
@@ -539,3 +542,4 @@ namespace NibsT08
 		return false;
 	}
 }
+

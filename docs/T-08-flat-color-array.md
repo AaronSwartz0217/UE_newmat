@@ -1,6 +1,6 @@
 # T-08 纯色材质数组方案（场景像素材质矫正）
 
-> 状态：T-08.1 审计、T-08.2 颜色表落盘与人工校正、T-08.3 槽位布局预演、T-08.4 父材质与纯色 MI 已实现并冒烟通过，T-08.5 起待实现
+> 状态：T-08.1 审计、T-08.2 颜色表落盘与人工校正、T-08.3 槽位布局预演、T-08.4 父材质与纯色 MI、T-08.5 材质槽重建（应用）已实现并在测试副本上跑通，UV0 重展开与批次回退待实现
 > 关联云文档：T-08 场景像素材质矫正（飞书 wiki）
 > 适用引擎：UE 5.4.4 源码版（`D:/UE54/UnrealEngine-5.4.4-release`）+ 工程 `D:/nibs`
 
@@ -118,11 +118,27 @@
 | T-08.2 | 取色与颜色量化（已实现） | 旧 UV0 + 调色板 | 资产级颜色表 JSON（可手改 overrides）+ CSV | 否 | 人工校正 merge / replace / exclude 后可稳定重算颜色数与槽名 |
 | T-08.3 | 材质槽重组（预演已实现） | 颜色表 + 原槽语义 | 每 LOD 新槽位布局 JSON / CSV（槽名、面数、来源槽、Section 前后数） | 预演否 / 应用是 | Section 数 ≤ 阈值；透明/双面语义保持 |
 | T-08.4 | 父材质与 MI（已实现） | 颜色表 / 槽位布局 | 父材质 + 复用 MI（默认输出目录在允许根内） | 是（新资产） | 父材质 ≤ 3 个变体；MI 全局去重；只允许 /Game/RPGMonsterWave2PBR |
+| T-08.3 | 材质槽重组 | 颜色表 + 原槽语义 | 每 LOD 新槽位布局 JSON / CSV（槽名、面数、来源槽、Section 前后数） | 预演否 / 应用已实现（T-08.5） | Section 数 ≤ 阈值；透明/双面语义保持 |
+| T-08.4 | 父材质与 MI | 颜色表 / 槽位布局 | 父材质 + 复用 MI（默认输出目录在允许根内） | 是（新资产） | 父材质 ≤ 3 个变体；MI 全局去重；只允许 /Game/RPGMonsterWave2PBR |
 | T-08.5 | UV0 重展开 | 各 LOD | 新 UV0（per-corner） | 预演否 / 应用是 | 拓扑、顶点数、权重、Morph 零变化 |
 | T-08.6 | 提交与回退 | 预演报告 | 单行 JSONL + 备份目录 | 是 | 整批回退后文件哈希一致 |
 | T-08.7 | 面板与报告 | 工具入口 | 审计 / 预演 / 执行 / 回退 | 否 | 回退入口内置面板；日志统一在 Saved |
 
+> 编号说明：本文最初把「槽位重组落盘（写网格描述 + 换材质）」放在 T-08.3 的“应用”分支里，实现时独立成 `UNibsT08ApplyLibrary`（菜单名 T-08.5），因此 T-08.5 现在指**材质槽重建**，UV0 重展开顺延为 T-08.5b。
+
 实现形态：项目内置编辑器模块（Type=Editor，例如 `NibsMeshTools`），注册到 NIBS 工具集与现有面板，不新建独立插件。网格描述写回、图集/颜色计算必须 C++，Python 只做入口与报告。
+
+### 6.1 T-08.5 实现要点与实测结论
+
+| 结论 | 说明 |
+|---|---|
+| 改造必须落在网格描述上 | 这些怪物的 **LOD0 是网格描述按 `PercentTriangles=0.5` 简化生成的**（例：BlackKnight 网格描述 4794 面 → 渲染 2396 面），提交网格描述后引擎会按同一套简化设置重建 LOD，外观不变。 |
+| 只改 `FSkeletalMeshLODModel` 不持久 | 编辑器 `Build()` 会从网格描述重建 LODModel，或命中 DDC 直接用缓存覆盖 Sections；实测改完保存、重开即回退。 |
+| 骨骼网格的 UV 要按 vertex instance 读 | 骨骼网格的网格描述没有静态网格那套三角形 UV 索引（`GetTriangleUVIndices()` 无效），UV 在 `MeshAttribute::VertexInstance::TextureCoordinate`；这是 T-08.1~08.3 之前回退渲染数据的原因，现已修正 `FMeshDescriptionUVSource`。 |
+| PolygonGroup ID 必须等于材质槽下标 | 提交时 `Face.MatIndex` 取的是 `PolygonGroupID.GetValue()`，所以实现里复用原组 ID、按需补建、从尾部删除多余组，保证 `0..N-1` 连续，并显式设置 `Materials` 的 `MaterialSlotName` / `ImportedMaterialSlotName`。 |
+| 简化会吃掉极小的色块 | LOD0 简化后面数过少的色块会被丢弃，Section 数可能比色数少 1（实测 LizardWarrior_SK 14 色 → 13 Section），只告警不拦。 |
+
+实测（测试副本 `/Game/NibsT08Sandbox/RPGMonsterWave2PBR`，11 个怪物）：11/11 由 1 个槽变为 7~20 个槽（合计 152 槽），材质全部指向 `MI_Flat_<HEX>`；新开进程重新加载后 Section 与槽位保持不变；源目录 `/Game/RPGMonsterWave2PBR` 的 11 个网格文件 mtime 全部未变。
 
 ## 7. 性能口径与阈值
 
@@ -144,7 +160,7 @@
 | 颜色数过多导致 Section 暴涨 | 颜色量化阈值可配 + 每模型槽数硬上限；超限降级图集 |
 | 原材质槽语义丢失（透明/双面/遮罩） | 分组键包含原槽语义；预演阶段逐槽列出 |
 | 多 LOD 颜色/槽位不一致 | 统一使用 LOD0 颜色表；提交后逐 LOD 校验槽数 |
-| `Materials` 数组未按新 slot 自动扩充 | 提交前/后手动对齐槽位顺序与数量；需样本实测 |
+| `Materials` 数组未按新 slot 自动扩充 | 已实测：不会自动扩充，T-08.5 提交前显式重写 `Materials`（槽名与 PolygonGroup 名一致） |
 | MI 数量膨胀 | 全局按颜色值去重 + 固定生成目录 + 命名规范 |
 | 提交不可逆 | 写入前文件级备份；SVN 作为最终兜底 |
 | xatlas 耗时与内存 | 分批 + 限流并发，避免重演编译期内存压力 |
@@ -160,7 +176,7 @@
 
 ## 10. 待验证项（依赖样本）
 
-1. `CommitMeshDescription` 是否会按新 `MaterialSlotName` 自动扩充 `USkeletalMesh::Materials`；若不会，需要手动 `SetMaterials` 对齐。
+1. ~~`CommitMeshDescription` 是否会按新 `MaterialSlotName` 自动扩充 `USkeletalMesh::Materials`~~ —— 已实测：不会，T-08.5 显式重写 `Materials`。
 2. 带 Morph 的样本在提交后形变、权重是否逐顶点一致。
 3. 实际颜色数分布（决定量化阈值与槽数上限）。
 4. 透明/双面槽在原资产中的占比与语义。

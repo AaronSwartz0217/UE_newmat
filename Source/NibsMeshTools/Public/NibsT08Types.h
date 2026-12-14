@@ -693,6 +693,186 @@ struct FNibsT08MaterialOptions
 	int32 MaxParentVariants = 3;
 };
 
+/** T-08.5 单个 LOD 的应用结果 */
+USTRUCT(BlueprintType)
+struct FNibsT08ApplyLODResult
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 LodIndex = 0;
+
+	/** 颜色来源：MeshDescriptionUV / RenderDataUV */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString UvSource;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 TriangleCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 PolygonCount = 0;
+
+	/** 非三角形面数：无法按面拆色，按该面首个三角形归类 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 NonTrianglePolygonCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 SectionCountBefore = 0;
+
+	/** 应用后实际有面的材质槽数（= 预期 Section 数） */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 SectionCountAfter = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 AssignedPolygons = 0;
+
+	/** 归不到颜色（缺 UV / 颜色被排除）而留在原槽的面数 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 FallbackPolygons = 0;
+
+	/** 渲染数据三角形与网格描述三角形的匹配比例（1 表示全部按位置对上） */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	float TriangleMatchRatio = 1.f;
+
+	/** 位置匹配的诊断信息（包围盒、样例质心），用于排查坐标系/缩放差异 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString MatchDiagnostics;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	bool bCommitted = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	TArray<FNibsT08SlotGroup> Groups;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString Warnings;
+};
+
+/** T-08.5 单个网格的应用结果 */
+USTRUCT(BlueprintType)
+struct FNibsT08ApplyMeshResult
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString AssetPath;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString AssetName;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString AssetType;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 LODCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 SlotCountBefore = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 SlotCountAfter = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 ColorCount = 0;
+
+	/** 应用后的槽名（与材质槽顺序一致） */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	TArray<FString> SlotNames;
+
+	/** 应用后的槽材质路径（与 SlotNames 一一对应，可能为空表示原槽） */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	TArray<FString> SlotMaterials;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	bool bModified = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	bool bSaved = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	TArray<FNibsT08ApplyLODResult> Lods;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString Message;
+};
+
+/** T-08.5 参数 */
+USTRUCT(BlueprintType)
+struct FNibsT08ApplyOptions
+{
+	GENERATED_BODY()
+
+	/** 允许写/改的资产根；为空时读 allowed_roots.txt，再退回 /Game/RPGMonsterWave2PBR */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	TArray<FString> AllowedRoots;
+
+	/** 纯色 MI 所在目录；为空时用 /Game/RPGMonsterWave2PBR/NibsT08/Generated */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	FString GeneratedRoot;
+
+	/** 实验沙盒根：只允许改这下面的网格，默认 /Game/NibsT08Sandbox */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	FString SandboxRoot = TEXT("/Game/NibsT08Sandbox");
+
+	/** false = 只探测（只读），true = 真的重建槽位并提交保存 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	bool bApply = false;
+
+	/** 应用后是否保存包 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	bool bSaveAssets = true;
+
+	/** 每个资产允许的最大材质槽数，超过直接拒绝 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	int32 MaxSlots = 32;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	bool bWriteCsv = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	FString OutputDirOverride;
+};
+
+/** T-08.5 批量结果 */
+USTRUCT(BlueprintType)
+struct FNibsT08ApplyResult
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	TArray<FNibsT08ApplyMeshResult> Meshes;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 MeshCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 AppliedCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 ModifiedCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 SkippedCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 TotalSlotCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString SandboxRoot;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString OutputDir;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString JsonPath;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString CsvPath;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString Message;
+};
+
 /** 测试副本复制结果 */
 USTRUCT(BlueprintType)
 struct FNibsT08SandboxResult

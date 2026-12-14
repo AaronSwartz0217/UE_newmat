@@ -9,6 +9,7 @@
 #include "Misc/MessageDialog.h"
 #include "Modules/ModuleManager.h"
 #include "NibsT08Audit.h"
+#include "NibsT08Apply.h"
 #include "NibsT08ColorTable.h"
 #include "NibsT08Material.h"
 #include "NibsT08SlotLayout.h"
@@ -232,6 +233,69 @@ namespace
 		UNibsT08MaterialLibrary::OpenMaterialPlanDir();
 	}
 
+	/** T-08.5：探测当前目录的槽位重建（只读） */
+	void RunProbeSlotRebuildCurrentPath()
+	{
+		FString Folder;
+		if (!GetCurrentContentFolder(Folder))
+		{
+			ShowMessage(TEXT("内容浏览器左侧目录树没有选中目录"));
+			return;
+		}
+
+		FNibsT08ApplyOptions Options;
+		FNibsT08ApplyResult Result;
+		UNibsT08ApplyLibrary::ProbeSlotRebuildForContentPath(Folder, Options, Result);
+		ShowMessage(Result.Message);
+	}
+
+	/** T-08.5：在测试副本上真正重建材质槽并挂纯色 MI */
+	void RunApplySlotRebuildCurrentPath()
+	{
+		FString Folder;
+		if (!GetCurrentContentFolder(Folder))
+		{
+			ShowMessage(TEXT("内容浏览器左侧目录树没有选中目录"));
+			return;
+		}
+
+		FNibsT08ApplyOptions Options;
+		if (!Folder.StartsWith(Options.SandboxRoot + TEXT("/"), ESearchCase::IgnoreCase))
+		{
+			ShowMessage(FString::Printf(
+				TEXT("只允许在测试副本 %s 下重建槽位（当前 %s）。\n先用\"NIBS T-08 复制测试副本\"生成副本，避免改动源资产。"),
+				*Options.SandboxRoot,
+				*Folder));
+			return;
+		}
+
+		FNibsT08ApplyResult Probe;
+		if (!UNibsT08ApplyLibrary::ProbeSlotRebuildForContentPath(Folder, Options, Probe) || Probe.MeshCount == 0)
+		{
+			ShowMessage(Probe.Message);
+			return;
+		}
+
+		const FText Question = FText::FromString(FString::Printf(
+			TEXT("将重排 %d 个网格的材质槽（共 %d 个槽），并挂上纯色 MI，然后保存资产。\n只改动 %s 下的网格，不动源目录、骨骼、动画与特效。\n\n继续？"),
+			Probe.MeshCount,
+			Probe.TotalSlotCount,
+			*Folder));
+		if (FMessageDialog::Open(EAppMsgType::YesNo, Question) != EAppReturnType::Yes)
+		{
+			return;
+		}
+
+		FNibsT08ApplyResult Result;
+		UNibsT08ApplyLibrary::ApplySlotRebuildForContentPath(Folder, Options, Result);
+		ShowMessage(Result.Message);
+	}
+
+	void RunOpenApplyReportDir()
+	{
+		UNibsT08ApplyLibrary::OpenApplyReportDir();
+	}
+
 	/** T-08：编辑允许写入根（用户自行维护，默认仅 RPGMonsterWave2PBR） */
 	void RunEditAllowedRoots()
 	{
@@ -363,6 +427,27 @@ namespace
 			FText::FromString(TEXT("把当前目录资产复制到 /Game/NibsT08Sandbox/<目录名>，实验只在副本上做，源目录不改动")),
 			FSlateIcon(),
 			FUIAction(FExecuteAction::CreateStatic(&RunSandboxCopyCurrentPath)));
+
+		Section.AddMenuEntry(
+			TEXT("NibsT085ProbeSlotRebuild"),
+			FText::FromString(TEXT("NIBS T-08.5 槽位重建探测：当前目录")),
+			FText::FromString(TEXT("只读探测当前目录网格能否按颜色重建材质槽：颜色来源、面归属、Section 数、目标材质，输出 Saved/NibsT08/ApplyReports")),
+			FSlateIcon(),
+			FUIAction(FExecuteAction::CreateStatic(&RunProbeSlotRebuildCurrentPath)));
+
+		Section.AddMenuEntry(
+			TEXT("NibsT085ApplySlotRebuild"),
+			FText::FromString(TEXT("NIBS T-08.5 应用纯色槽位：当前目录")),
+			FText::FromString(TEXT("仅在 /Game/NibsT08Sandbox 下的测试副本上执行：按（颜色，原槽语义）重建 PolygonGroup 与材质槽并挂纯色 MI，提交保存")),
+			FSlateIcon(),
+			FUIAction(FExecuteAction::CreateStatic(&RunApplySlotRebuildCurrentPath)));
+
+		Section.AddMenuEntry(
+			TEXT("NibsT085OpenApplyReportDir"),
+			FText::FromString(TEXT("NIBS T-08.5 打开报告目录")),
+			FText::FromString(TEXT("打开 Saved/NibsT08/ApplyReports，查看槽位重建前后对比")),
+			FSlateIcon(),
+			FUIAction(FExecuteAction::CreateStatic(&RunOpenApplyReportDir)));
 
 		Section.AddMenuEntry(
 			TEXT("NibsT08EditAllowedRoots"),
