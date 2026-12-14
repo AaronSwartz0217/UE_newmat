@@ -73,9 +73,21 @@ JSON 字段名是 lowerCamelCase（`assetPath`、`colors`、`overrides`、`bExcl
 - 预演只读：不写资产、不建材质；T-08.4 才生成父材质与纯色 MI；
 - 冒烟（Mushroom_SK，单槽 `lambert1`）：7 色 → 7 槽，Section 1 → 7，占比合计 1.0；颜色表排除 1 色 + 合并 1 色后 → 5 槽 + 1 个排除分组（46 面保留原槽），Section 1 → 5，语义保持为真，资产文件未被改动。
 
+### T-08.4 父材质与纯色 MI（已实现，预演默认只读）
+
+- 模块文件：`Public/NibsT08Material.h` + `Private/NibsT08Material.cpp`（蓝图库 `UNibsT08MaterialLibrary`）；
+- 入口：`Tools > NIBS > NIBS T-08.4 材质方案预演：当前目录 / 选中资产`、`生成纯色材质：当前目录`、`打开材质方案目录`，以及 `NIBS T-08 复制测试副本：当前目录`；
+- 安全边界（用户要求）：`FNibsT08MaterialOptions.AllowedRoots` 默认为 `/Game/RPGMonsterWave2PBR`，目录或输出根不在允许范围内直接拒绝、不扫不写；生成只新增材质资产，不改动现有网格/材质/特效；
+- 测试副本：`CreateSandboxCopy` 把当前目录资产复制到 `/Game/NibsT08Sandbox/<目录名>`，实验只在副本上做，源目录不动；
+- 方案：父材质按（混合模式 + 双面）分变体（上限默认 3，超过拒绝创建），每个唯一颜色一个 MI，批次内全局去重；
+- 父材质参数：`BaseColor`（Vector Parameter），非 Opaque 追加 `Opacity` 并连到 Opacity / OpacityMask，Masked 的 Clip 值 0.33；
+- 命名：父材质 `M_NibsFlat_<变体>`，MI `MI_Flat_<HEX>`（非 Opaque 追加 `_<变体>`），默认输出 `<允许根>/NibsT08/Generated`；
+- 方案落盘：`Saved/NibsT08/MaterialPlans/<计划名>_material_plan.json` + `.csv`（颜色、变体、资产数、面数、来源资产）；
+- 预演只读：`bCreateAssets` 默认 false，预演不写任何资产；菜单里的「生成纯色材质」会先弹确认框；
+- 冒烟：允许根之外的 `/Game/MonsterForSurvivalGame` 被直接拒绝（返回空）；`/Game/RPGMonsterWave2PBR` 预演得到 11 个网格 / 1 个 Opaque 变体 / 86 个唯一色，未创建资产；在 `NibsT08/SmokeTest` 下真实创建 1 个父材质 + 12 个 MI（BaseColor 与颜色表一致）后已清理，源网格未被改动。
+
 ### 后续
 
-- T-08.4 父材质与纯色 MI（父材质 ≤ 3 变体，MI 全局按颜色去重）
 - T-08.5 UV0 重展开（per-corner，不增删顶点）
 - T-08.6 提交与批次回退（备份 + 单行 JSONL）
 - T-08.7 面板与报告（内置回退入口）

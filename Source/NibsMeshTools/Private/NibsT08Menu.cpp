@@ -10,6 +10,7 @@
 #include "Modules/ModuleManager.h"
 #include "NibsT08Audit.h"
 #include "NibsT08ColorTable.h"
+#include "NibsT08Material.h"
 #include "NibsT08SlotLayout.h"
 #include "ToolMenus.h"
 
@@ -129,6 +130,108 @@ namespace
 		UNibsT08SlotLayoutLibrary::OpenSlotLayoutDir();
 	}
 
+	/** 取内容浏览器左侧当前目录 */
+	bool GetCurrentContentFolder(FString& OutPath)
+	{
+		FContentBrowserModule& ContentBrowserModule = FModuleManager::LoadModuleChecked<FContentBrowserModule>(TEXT("ContentBrowser"));
+		TArray<FString> CurrentPaths;
+		ContentBrowserModule.Get().GetSelectedPathViewFolders(CurrentPaths);
+		if (CurrentPaths.Num() == 0)
+		{
+			return false;
+		}
+		OutPath = CurrentPaths[0];
+		return true;
+	}
+
+	/** T-08.4：预演当前目录的材质方案（不建资产） */
+	void RunMaterialPlanCurrentPath()
+	{
+		FString Folder;
+		if (!GetCurrentContentFolder(Folder))
+		{
+			ShowMessage(TEXT("内容浏览器左侧目录树没有选中目录"));
+			return;
+		}
+
+		FNibsT08MaterialOptions Options;
+		FNibsT08MaterialPlan Plan;
+		UNibsT08MaterialLibrary::BuildMaterialPlanForContentPath(Folder, Options, Plan);
+		ShowMessage(Plan.Message);
+	}
+
+	/** T-08.4：预演选中资产的材质方案（不建资产） */
+	void RunMaterialPlanSelection()
+	{
+		FNibsT08MaterialOptions Options;
+		FNibsT08MaterialPlan Plan;
+		UNibsT08MaterialLibrary::BuildMaterialPlanForSelected(Options, Plan);
+		ShowMessage(Plan.Message);
+	}
+
+	/** T-08.4：按方案创建父材质与纯色 MI（需确认，只新增资产） */
+	void RunCreateMaterialsCurrentPath()
+	{
+		FString Folder;
+		if (!GetCurrentContentFolder(Folder))
+		{
+			ShowMessage(TEXT("内容浏览器左侧目录树没有选中目录"));
+			return;
+		}
+
+		FNibsT08MaterialOptions Options;
+		FNibsT08MaterialPlan Plan;
+		if (!UNibsT08MaterialLibrary::BuildMaterialPlanForContentPath(Folder, Options, Plan))
+		{
+			ShowMessage(Plan.Message);
+			return;
+		}
+
+		const FText Question = FText::FromString(FString::Printf(
+			TEXT("将在 %s 下新增 %d 个父材质变体与 %d 个纯色 MI。\n只新增材质资产，不改动现有网格/材质/特效。\n\n继续？"),
+			*Plan.GeneratedRoot,
+			Plan.VariantCount,
+			Plan.ColorCount));
+		if (FMessageDialog::Open(EAppMsgType::YesNo, Question) != EAppReturnType::Yes)
+		{
+			return;
+		}
+
+		Options.bCreateAssets = true;
+		FNibsT08MaterialPlan CreatedPlan;
+		UNibsT08MaterialLibrary::CreateMaterials(Options, Plan, CreatedPlan);
+		ShowMessage(CreatedPlan.Message);
+	}
+
+	/** T-08：复制测试副本，实验只在副本上做 */
+	void RunSandboxCopyCurrentPath()
+	{
+		FString Folder;
+		if (!GetCurrentContentFolder(Folder))
+		{
+			ShowMessage(TEXT("内容浏览器左侧目录树没有选中目录"));
+			return;
+		}
+
+		const FText Question = FText::FromString(FString::Printf(
+			TEXT("把 %s 的全部资产复制到 /Game/NibsT08Sandbox/%s 供实验使用，源目录不改动。\n\n继续？"),
+			*Folder,
+			*FPaths::GetCleanFilename(Folder)));
+		if (FMessageDialog::Open(EAppMsgType::YesNo, Question) != EAppReturnType::Yes)
+		{
+			return;
+		}
+
+		FNibsT08SandboxResult Result;
+		UNibsT08MaterialLibrary::CreateSandboxCopy(Folder, FString(), Result);
+		ShowMessage(Result.Message);
+	}
+
+	void RunOpenMaterialPlanDir()
+	{
+		UNibsT08MaterialLibrary::OpenMaterialPlanDir();
+	}
+
 	void RegisterMenusInternal()
 	{
 		UToolMenus* Menus = UToolMenus::Get();
@@ -216,6 +319,41 @@ namespace
 			FText::FromString(TEXT("打开 Saved/NibsT08/SlotLayouts，查看预演 JSON / CSV")),
 			FSlateIcon(),
 			FUIAction(FExecuteAction::CreateStatic(&RunOpenSlotLayoutDir)));
+
+		Section.AddMenuEntry(
+			TEXT("NibsT084MaterialPlanCurrentPath"),
+			FText::FromString(TEXT("NIBS T-08.4 材质方案预演：当前目录")),
+			FText::FromString(TEXT("按槽位布局统计唯一颜色与父材质变体（预演，不建资产）；只处理允许根 /Game/RPGMonsterWave2PBR")),
+			FSlateIcon(),
+			FUIAction(FExecuteAction::CreateStatic(&RunMaterialPlanCurrentPath)));
+
+		Section.AddMenuEntry(
+			TEXT("NibsT084MaterialPlanSelection"),
+			FText::FromString(TEXT("NIBS T-08.4 材质方案预演：选中资产")),
+			FText::FromString(TEXT("按选中网格统计唯一颜色与父材质变体（预演，不建资产）")),
+			FSlateIcon(),
+			FUIAction(FExecuteAction::CreateStatic(&RunMaterialPlanSelection)));
+
+		Section.AddMenuEntry(
+			TEXT("NibsT084CreateMaterials"),
+			FText::FromString(TEXT("NIBS T-08.4 生成纯色材质：当前目录")),
+			FText::FromString(TEXT("在当前目录的方案下新增父材质与纯色 MI（先弹确认；只新增资产，不改现有网格/材质）")),
+			FSlateIcon(),
+			FUIAction(FExecuteAction::CreateStatic(&RunCreateMaterialsCurrentPath)));
+
+		Section.AddMenuEntry(
+			TEXT("NibsT084OpenMaterialPlanDir"),
+			FText::FromString(TEXT("NIBS T-08.4 打开材质方案目录")),
+			FText::FromString(TEXT("打开 Saved/NibsT08/MaterialPlans，查看方案 JSON / CSV")),
+			FSlateIcon(),
+			FUIAction(FExecuteAction::CreateStatic(&RunOpenMaterialPlanDir)));
+
+		Section.AddMenuEntry(
+			TEXT("NibsT08SandboxCopy"),
+			FText::FromString(TEXT("NIBS T-08 复制测试副本：当前目录")),
+			FText::FromString(TEXT("把当前目录资产复制到 /Game/NibsT08Sandbox/<目录名>，实验只在副本上做，源目录不改动")),
+			FSlateIcon(),
+			FUIAction(FExecuteAction::CreateStatic(&RunSandboxCopyCurrentPath)));
 
 		UE_LOG(LogNibsT08Menu, Log, TEXT("[NibsT08] 已注册菜单：Tools > NIBS > T-08 审计入口"));
 	}

@@ -548,3 +548,172 @@ struct FNibsT08SlotLayoutResult
 	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
 	FString Message;
 };
+
+/** T-08.4 父材质变体（按混合模式 + 双面，目标 ≤3 个） */
+USTRUCT(BlueprintType)
+struct FNibsT08MaterialVariant
+{
+	GENERATED_BODY()
+
+	/** 变体键，例如 Opaque / Opaque_TwoSided / Masked */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString VariantKey;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString BlendMode = TEXT("Opaque");
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	bool bTwoSided = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString ParentMaterialPath;
+
+	/** 该变体下的纯色数 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 ColorCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	bool bExisted = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	bool bCreated = false;
+};
+
+/** T-08.4 一个纯色 MI（按颜色全局去重） */
+USTRUCT(BlueprintType)
+struct FNibsT08MaterialEntry
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString ColorHex;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FLinearColor LinearColor = FLinearColor::Black;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString VariantKey;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString MaterialName;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString MaterialPath;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 AssetCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 FaceCount = 0;
+
+	/** 用到该颜色的资产名（| 分隔，最多 8 个） */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString Assets;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	bool bExisted = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	bool bCreated = false;
+};
+
+/** T-08.4 材质方案（批次级，颜色全局去重） */
+USTRUCT(BlueprintType)
+struct FNibsT08MaterialPlan
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 FormatVersion = 1;
+
+	/** 计划名，决定落盘文件名 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString ScopeName;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	TArray<FString> SourceRoots;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString GeneratedRoot;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 AssetCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 ColorCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 VariantCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	bool bExceedsVariantLimit = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	bool bAssetsCreated = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	TArray<FNibsT08MaterialVariant> Variants;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	TArray<FNibsT08MaterialEntry> Entries;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString JsonPath;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString CsvPath;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString Message;
+};
+
+/** T-08.4 参数 */
+USTRUCT(BlueprintType)
+struct FNibsT08MaterialOptions
+{
+	GENERATED_BODY()
+
+	/** 允许写/改的资产根目录；为空则默认只允许 /Game/RPGMonsterWave2PBR */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	TArray<FString> AllowedRoots;
+
+	/** 生成物输出目录；为空则为 <允许根>/NibsT08/Generated */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	FString GeneratedRoot;
+
+	/** 是否真的创建资产；预演时保持 false */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	bool bCreateAssets = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	bool bWriteCsv = true;
+
+	/** 父材质变体上限，超过则不发创建 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	int32 MaxParentVariants = 3;
+};
+
+/** 测试副本复制结果 */
+USTRUCT(BlueprintType)
+struct FNibsT08SandboxResult
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString SourceRoot;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString SandboxRoot;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 AssetCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 CopiedCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 SkippedCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString Message;
+};

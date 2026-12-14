@@ -31,7 +31,10 @@ public class NibsMeshTools : ModuleRules
 			"RenderCore",
 			// T-08.2 颜色表落盘（可手改 JSON）与读回
 			"Json",
-			"JsonUtilities"
+			"JsonUtilities",
+			// T-08.4 创建父材质 / MI 与测试副本复制
+			"AssetTools",
+			"MaterialEditor"
 		});
 	}
 }
