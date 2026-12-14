@@ -186,9 +186,16 @@
 
 ### 11.1 运行环境与入口
 
-工具是工程内置编辑器模块 `NibsMeshTools`（Type=Editor），随 `SeamlessEditor` 目标编译；编辑器内入口全部在 `Tools > NIBS` 下。无头或批处理场景走蓝图库 + Python（见 11.5）。产物统一落在工程 `Saved/NibsT08/` 下，按能力分子目录：`T08_Audit_*`（审计）、`ColorTables`、`SlotLayouts`、`MaterialPlans`、`ApplyReports`。
+工具是工程内置编辑器模块 `NibsMeshTools`（Type=Editor），随 `SeamlessEditor` 目标编译；编辑器内入口全部在 `Tools > NIBS` 下，并拆成两个互不依赖的功能：
+
+- **T-08-A 按颜色分材质槽**：旧链路，按（颜色，原槽语义）拆槽并挂纯色 MI，保留像素平涂外观。
+- **T-08-B 自动展开 UV + 烘焙**：新链路，重展 UV0 + 烘焙底色贴图 + 双区槽，解决「UV0 是像素点、无法承载效果贴图」的问题。
+
+两条链路可以独立使用：只想换材质结构走 A；想要连续 UV 与贴图走 B。无头或批处理场景走蓝图库 + Python（见 11.5）。产物统一落在工程 `Saved/NibsT08/` 下，按能力分子目录：`T08_Audit_*`（审计）、`ColorTables`、`SlotLayouts`、`MaterialPlans`、`ApplyReports`、`BakeReports`。
 
 ### 11.2 菜单入口一览
+
+**T-08-A 按颜色分材质槽**（`Tools > NIBS > NIBS T-08-A 按颜色分材质槽`）
 
 | 阶段 | 菜单项 | 是否写资产 | 产物 |
 |---|---|---|---|
@@ -202,6 +209,16 @@
 | 5b 允许根 | NIBS T-08 编辑允许写入根 | 否 | `Saved/NibsT08/allowed_roots.txt`（保存后下次操作生效） |
 | 6 槽位重建 | NIBS T-08.5 槽位重建探测：当前目录（只读）/ 应用纯色槽位：当前目录（写，先弹确认） | 探测否 / 应用是 | `Saved/NibsT08/ApplyReports/T08_Apply_<目录>_<时间>[_dryrun].json` + `.csv` |
 | 7 看报告 | 各能力自带的「打开颜色表 / 打开槽位布局 / 打开材质方案 / 打开报告目录」 | 否 | 直接打开对应产物目录 |
+
+**T-08-B 自动展开 UV + 烘焙**（`Tools > NIBS > NIBS T-08-B 自动展开 UV + 烘焙`）
+
+| 步骤 | 菜单项 | 是否写资产 | 产物 |
+|---|---|---|---|
+| 1 测试副本 | 复制测试副本：当前目录 | 是，复制出副本 | `/Game/NibsT08Sandbox/<目录名>` 或用户指定写入根 |
+| 2 展开 + 烘焙 | 展开 + 烘焙：选中网格 / 当前目录 | 是，写 UV/贴图/材质 | `<允许根>/<网格>`、`Textures/T_Baked_*`、`Materials/M_T08_Baked_*` |
+| 3 看报告 | 打开烘焙报告目录 | 否 | `Saved/NibsT08/BakeReports/T08_Bake_*_<时间>.json` |
+
+烘焙质量按 UV 守则自动选：≤3000 面用 1024 + 6px gutter，更大用 2048 + 8px gutter；图表迭代 4 次、MaxCost 4、暴力打包 + 4x4 对齐。
 
 ### 11.3 推荐流程（按资产批次执行）
 
@@ -340,6 +357,13 @@ Section 的 `MaterialIndex` 决定用哪个材质槽，而它来自网格描述�
 1. `FNibsT08BakeOptions` 新增：`ChartMaxIterations`、`ChartMaxCost`、`ChartNormalDeviationWeight`、`ChartMaxArea`、`bBruteForcePack`、`bBlockAlignPack`。
 2. gutter 扩边由「邻域平均」改为「出现次数最多的颜色直接复制」，消除岛边混色晕带。
 3. 自动流程只解决「缝的数量、拉伸、gutter」，**缝的位置**必须人工指定。
+
+### 13.7 UV 与烘焙的绑定（原子操作）
+
+1. UV 一旦变化（重展、改缝位、改图表参数、改分辨率/gutter），**必须重新烘焙贴图**，禁止沿用上一次的 `T_Baked_*`。
+2. 理由：烘焙贴图是按新 UV 逐 texel 栅格化生成的，UV 变了但贴图不重烘，采样位置整体错位，表现为拉花、错色、缝变宽。
+3. 展开与烘焙必须成对执行：`BakeUVAndColors` 每次都会重写 `T_Baked_*` 并重建 `M_T08_Baked_*`，不允许「只跑展开跳过烘焙」的半成品入库。
+4. 只有参数完全不触发 UV 变化时（比如只改效果区颜色、只改槽名），才可以不重烘。
 
 ## 附录 A：关键 API 索引
 
