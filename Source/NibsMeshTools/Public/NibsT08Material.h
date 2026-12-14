@@ -49,9 +49,17 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "NIBS|T08", meta = (DisplayName = "T-08 复制测试副本"))
 	static bool CreateSandboxCopy(const FString& SourceRoot, const FString& SandboxRoot, FNibsT08SandboxResult& OutResult);
 
-	/** 允许写入的根目录（Options 为空时为默认 /Game/RPGMonsterWave2PBR） */
+	/** 允许写入的根目录（Options 为空时读 Saved/NibsT08/allowed_roots.txt，再退回默认 /Game/RPGMonsterWave2PBR） */
 	UFUNCTION(BlueprintPure, Category = "NIBS|T08", meta = (DisplayName = "T-08 允许写入的根目录"))
 	static TArray<FString> GetAllowedRoots(const FNibsT08MaterialOptions& Options);
+
+	/** 允许写入根配置文件路径（Saved/NibsT08/allowed_roots.txt） */
+	UFUNCTION(BlueprintPure, Category = "NIBS|T08", meta = (DisplayName = "T-08 允许写入根配置文件"))
+	static FString GetAllowedRootsConfigPath();
+
+	/** 打开（不存在则按默认内容创建）允许写入根配置文件，返回文件路径 */
+	UFUNCTION(BlueprintCallable, Category = "NIBS|T08", meta = (DisplayName = "T-08 编辑允许写入根"))
+	static FString OpenAllowedRootsConfig();
 
 	/** 材质方案输出目录（Saved/NibsT08/MaterialPlans） */
 	UFUNCTION(BlueprintPure, Category = "NIBS|T08", meta = (DisplayName = "T-08.4 材质方案目录"))

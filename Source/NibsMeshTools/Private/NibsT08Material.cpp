@@ -279,7 +279,64 @@ TArray<FString> UNibsT08MaterialLibrary::GetAllowedRoots(const FNibsT08MaterialO
 			return Roots;
 		}
 	}
+
+	// 用户可以自己维护：Saved/NibsT08/allowed_roots.txt（一行一个，或逗号分隔，# 开头是注释）
+	TArray<FString> ConfigRoots;
+	FString ConfigText;
+	if (FFileHelper::LoadFileToString(ConfigText, *GetAllowedRootsConfigPath()))
+	{
+		TArray<FString> Lines;
+		ConfigText.ParseIntoArrayLines(Lines, /*bCullEmpty*/ true);
+		for (FString Line : Lines)
+		{
+			Line.TrimStartAndEndInline();
+			if (Line.IsEmpty() || Line.StartsWith(TEXT("#")))
+			{
+				continue;
+			}
+
+			TArray<FString> Parts;
+			Line.ParseIntoArray(Parts, TEXT(","), true);
+			for (FString Part : Parts)
+			{
+				Part.TrimStartAndEndInline();
+				if (!Part.IsEmpty())
+				{
+					ConfigRoots.AddUnique(NormalizeRoot(Part));
+				}
+			}
+		}
+	}
+	if (ConfigRoots.Num() > 0)
+	{
+		return ConfigRoots;
+	}
+
 	return { FString(DefaultAllowedRoot) };
+}
+
+FString UNibsT08MaterialLibrary::GetAllowedRootsConfigPath()
+{
+	return FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("NibsT08"), TEXT("allowed_roots.txt"));
+}
+
+FString UNibsT08MaterialLibrary::OpenAllowedRootsConfig()
+{
+	const FString Path = GetAllowedRootsConfigPath();
+	if (!IFileManager::Get().FileExists(*Path))
+	{
+		IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), true);
+		const FString DefaultContent = FString::Printf(
+			TEXT("# T-08 允许写入的资产根目录（一行一个，支持逗号分隔，越界操作会被拒绝）\n")
+			TEXT("# 默认仅 %s；用户可自行增删，保存后下次菜单操作生效\n")
+			TEXT("%s\n"),
+			DefaultAllowedRoot,
+			DefaultAllowedRoot);
+		FFileHelper::SaveStringToFile(DefaultContent, *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+	}
+
+	FPlatformProcess::LaunchFileInDefaultExternalApplication(*Path);
+	return Path;
 }
 
 FString UNibsT08MaterialLibrary::GetMaterialPlanDir()

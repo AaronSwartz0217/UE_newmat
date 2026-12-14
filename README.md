@@ -78,6 +78,7 @@ JSON 字段名是 lowerCamelCase（`assetPath`、`colors`、`overrides`、`bExcl
 - 模块文件：`Public/NibsT08Material.h` + `Private/NibsT08Material.cpp`（蓝图库 `UNibsT08MaterialLibrary`）；
 - 入口：`Tools > NIBS > NIBS T-08.4 材质方案预演：当前目录 / 选中资产`、`生成纯色材质：当前目录`、`打开材质方案目录`，以及 `NIBS T-08 复制测试副本：当前目录`；
 - 安全边界（用户要求）：`FNibsT08MaterialOptions.AllowedRoots` 默认为 `/Game/RPGMonsterWave2PBR`，目录或输出根不在允许范围内直接拒绝、不扫不写；生成只新增材质资产，不改动现有网格/材质/特效；
+- 允许写入根可自行维护：`Saved/NibsT08/allowed_roots.txt`（一行一个、支持逗号分隔、`#` 注释），菜单「NIBS T-08 编辑允许写入根」会创建并打开该文件，保存后下次操作生效；
 - 测试副本：`CreateSandboxCopy` 把当前目录资产复制到 `/Game/NibsT08Sandbox/<目录名>`，实验只在副本上做，源目录不动；
 - 方案：父材质按（混合模式 + 双面）分变体（上限默认 3，超过拒绝创建），每个唯一颜色一个 MI，批次内全局去重；
 - 父材质参数：`BaseColor`（Vector Parameter），非 Opaque 追加 `Opacity` 并连到 Opacity / OpacityMask，Masked 的 Clip 值 0.33；

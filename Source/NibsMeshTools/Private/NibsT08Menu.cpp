@@ -232,6 +232,15 @@ namespace
 		UNibsT08MaterialLibrary::OpenMaterialPlanDir();
 	}
 
+	/** T-08：编辑允许写入根（用户自行维护，默认仅 RPGMonsterWave2PBR） */
+	void RunEditAllowedRoots()
+	{
+		const FString Path = UNibsT08MaterialLibrary::OpenAllowedRootsConfig();
+		ShowMessage(FString::Printf(
+			TEXT("允许写入根配置文件：\n%s\n\n一行一个 /Game/ 路径（支持逗号分隔，# 开头为注释），保存后立即生效。"),
+			*Path));
+	}
+
 	void RegisterMenusInternal()
 	{
 		UToolMenus* Menus = UToolMenus::Get();
@@ -354,6 +363,13 @@ namespace
 			FText::FromString(TEXT("把当前目录资产复制到 /Game/NibsT08Sandbox/<目录名>，实验只在副本上做，源目录不改动")),
 			FSlateIcon(),
 			FUIAction(FExecuteAction::CreateStatic(&RunSandboxCopyCurrentPath)));
+
+		Section.AddMenuEntry(
+			TEXT("NibsT08EditAllowedRoots"),
+			FText::FromString(TEXT("NIBS T-08 编辑允许写入根")),
+			FText::FromString(TEXT("打开 Saved/NibsT08/allowed_roots.txt，自行增删允许写入的资产根目录（默认 /Game/RPGMonsterWave2PBR）")),
+			FSlateIcon(),
+			FUIAction(FExecuteAction::CreateStatic(&RunEditAllowedRoots)));
 
 		UE_LOG(LogNibsT08Menu, Log, TEXT("[NibsT08] 已注册菜单：Tools > NIBS > T-08 审计入口"));
 	}
