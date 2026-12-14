@@ -182,6 +182,121 @@
 4. 透明/双面槽在原资产中的占比与语义。
 5. Q3 上多 Section 骨骼网格的实测开销。
 
+## 11. 使用方式
+
+### 11.1 运行环境与入口
+
+工具是工程内置编辑器模块 `NibsMeshTools`（Type=Editor），随 `SeamlessEditor` 目标编译；编辑器内入口全部在 `Tools > NIBS` 下。无头或批处理场景走蓝图库 + Python（见 11.5）。产物统一落在工程 `Saved/NibsT08/` 下，按能力分子目录：`T08_Audit_*`（审计）、`ColorTables`、`SlotLayouts`、`MaterialPlans`、`ApplyReports`。
+
+### 11.2 菜单入口一览
+
+| 阶段 | 菜单项 | 是否写资产 | 产物 |
+|---|---|---|---|
+| 1 审计 | NIBS T-08 审计：选中资产 / 当前目录 | 否 | `Saved/NibsT08/T08_Audit_<时间戳>.csv`（逐资产）+ `_colors.csv`（颜色桶） |
+| 2 颜色表 | NIBS T-08.2 颜色表：选中资产 / 当前目录 | 否 | `Saved/NibsT08/ColorTables/<资产名>_color_table.json` + 同名 `.csv` |
+| 2b 人工校正 | NIBS T-08.2 应用颜色表校正 | 否（只改 JSON） | 重算有效颜色数、逐色占比与稳定槽名 `T08_C01_FFAA00` |
+| 3 槽位预演 | NIBS T-08.3 槽位布局预演：选中资产 / 当前目录 | 否 | `Saved/NibsT08/SlotLayouts/<资产名>_slot_layout.json` + `.csv` |
+| 4 材质方案 | NIBS T-08.4 材质方案预演：当前目录 / 选中资产 | 否 | `Saved/NibsT08/MaterialPlans/<计划名>_material_plan.json` + `.csv` |
+| 4b 生成材质 | NIBS T-08.4 生成纯色材质：当前目录（先弹确认） | 是，仅新增材质资产 | `<允许根>/NibsT08/Generated/M_NibsFlat_<变体>` 与 `MI_Flat_<HEX>` |
+| 5 测试副本 | NIBS T-08 复制测试副本：当前目录 | 是，复制出副本 | `/Game/NibsT08Sandbox/<目录名>`（源目录不动） |
+| 5b 允许根 | NIBS T-08 编辑允许写入根 | 否 | `Saved/NibsT08/allowed_roots.txt`（保存后下次操作生效） |
+| 6 槽位重建 | NIBS T-08.5 槽位重建探测：当前目录（只读）/ 应用纯色槽位：当前目录（写，先弹确认） | 探测否 / 应用是 | `Saved/NibsT08/ApplyReports/T08_Apply_<目录>_<时间>[_dryrun].json` + `.csv` |
+| 7 看报告 | 各能力自带的「打开颜色表 / 打开槽位布局 / 打开材质方案 / 打开报告目录」 | 否 | 直接打开对应产物目录 |
+
+### 11.3 推荐流程（按资产批次执行）
+
+1. **审计定级**：T-08.1 扫目录，看 `Verdict` 列是否为 `PixelUV`；`Mixed` 说明只有部分面是像素 UV。
+2. **颜色表与人工校正**：T-08.2 落盘 JSON 后手改 `overrides`（`merge` 并色 / `replace` 改色 / `exclude` 排除），再点「应用颜色表校正」重算颜色数与槽名。
+3. **槽位预演**：T-08.3 看每 LOD 的 Section 前后数与逐槽面数；单模型超过 8 槽提示，超过 16 槽建议先合并颜色。
+4. **复制测试副本**：真正写资产前先「复制测试副本」，后续操作全部指向 `/Game/NibsT08Sandbox/<目录名>`，保证源目录 mtime 不变。
+5. **生成父材质与纯色 MI**：T-08.4 先出方案 JSON 核对变体数与颜色数，再「生成纯色材质」（父材质按变体最多 3 个，MI 按颜色全局去重）。
+6. **探测再应用**：T-08.5 先只读探测，确认槽名 / 面数 / Section 数符合预期，再「应用纯色槽位」，应用前二次确认。
+7. **校验**：看报告里的 Section 前后数与材质路径是否都指向 `MI_Flat_<HEX>`；重开编辑器确认 Section 与槽位不回退；确认源目录网格文件时间未变。
+
+### 11.4 安全边界：允许写入根与沙盒
+
+- **允许写入根**：`Saved/NibsT08/allowed_roots.txt`，一行一个、支持逗号分隔、`#` 注释；默认只有 `/Game/RPGMonsterWave2PBR`，之后加入沙盒根 `/Game/NibsT08Sandbox`。目录或输出根不在列表内时工具直接拒绝，不扫也不写。
+- **沙盒**：T-08.5 只接受 `SandboxRoot`（默认 `/Game/NibsT08Sandbox`）下的网格，且必须同时在允许写入根内，真实资产只能在副本上验证。
+- **只读优先**：审计、颜色表、槽位预演、材质方案预演、槽位重建探测都不写资产；生成材质 / 复制副本 / 应用槽位都会先弹确认框。
+- **回退兜底**：当前按资产原地保存，批次备份与 JSONL 回退属于 T-08.6 尚未实现，现阶段依赖 SVN 兜底。
+
+### 11.5 Python 与无头调用
+
+每个能力都是蓝图库，Python 用 `unreal` 直接调用；带出参的函数成功返回结构体、失败返回 `None`，bool 属性去掉 `b` 前缀（`bCommitted` → `committed`）。
+
+```python
+import unreal
+
+root = "/Game/NibsT08Sandbox/RPGMonsterWave2PBR"
+options = unreal.NibsT08ApplyOptions()   # 默认 sandbox_root=/Game/NibsT08Sandbox、apply=False
+options.apply = False                    # 探测：只读
+
+probe = unreal.NibsT08ApplyLibrary.probe_slot_rebuild_for_content_path(root, options)
+if probe is None:
+    raise RuntimeError("探测被拒绝：检查目录是否在允许写入根内、是否在 SandboxRoot 下")
+
+print(unreal.NibsT08ApplyLibrary.get_apply_report_dir())
+
+options.apply = True                     # 应用：写网格描述 + 保存资产
+result = unreal.NibsT08ApplyLibrary.apply_slot_rebuild_for_content_path(root, options)
+```
+
+无头执行（编辑器需先关闭，日志 `Saved/Logs/Seamless.log` 每次运行会覆盖）：
+
+```bat
+UnrealEditor-Cmd.exe D:\nibs\Seamless.uproject -run=pythonscript -script=D:\nibs\Saved\NibsT08\apply_t085.py -unattended -nosplash -NullRHI -stdout -NoLogTimes
+```
+
+### 11.6 常见问题
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| 探测返回空 / 操作被拒绝 | 目录不在允许写入根，或不在 `SandboxRoot` 下 | 在 `allowed_roots.txt` 补根（保存后下次生效），或先复制测试副本 |
+| 提示「没有可读的调色板贴图」 | 网格材质已换成纯色 MI，读不到调色板 | 已内置兜底：按颜色表的 `PaletteTexture` 名字在允许根内扫描同名贴图 |
+| 实际 Section 数比颜色数少 1 | LOD0 按 `PercentTriangles` 简化，面数过少的小色块被丢弃 | 只告警不拦截；面积极小的颜色可考虑 `merge` |
+| 保存后重开又回退成 1 个槽 | 只改了 LODModel，没提交网格描述 | 必须走 `CommitMeshDescription` 路径（T-08.5 已按此实现） |
+| Python 取不到属性 / 参数名报错 | bool 属性去 `b` 前缀；简化百分比字段名是 `num_of_triangles_percentage` | 用 unreal 反射名，不要照抄 C++ 变量名 |
+
+## 12. 工作原理
+
+### 12.1 一句话链路
+
+用旧 UV0 的纹素中心从调色板取每面颜色 → 归到人工校正后的颜色表 → 以「（颜色，原槽语义）」为键重建网格描述的 PolygonGroup 与材质槽 → 每个槽挂一个纯色 MI → 提交网格描述并按原 LOD0 简化设置重建 LOD 与渲染数据 → 保存资产。UV0 此时仍是旧的像素 UV，重展开在 T-08.5b 处理。
+
+### 12.2 逐面取色与量化
+
+- **像素 UV 判定**：逐三角形取 UV0 包围盒换算纹素尺寸，包围盒 ≤ 阈值（默认 1.5 texel）记为像素点 UV；面占比 ≥ 阈值（默认 0.6）判定整模型为像素 UV。
+- **取色**：按三角形 UV 中心在调色板贴图最近邻采样；调色板按「名字 + sRGB + 颜色数」打分从材质引用贴图里选。
+- **量化**：sRGB 8bit 空间按通道差值（默认 6）合并近似色；hex 是唯一权威值，线性色每次按 hex 重算。
+- **人工校正**：`merge` / `replace` / `exclude` 只写在颜色表 `overrides`，重算时排除色不计入分母，手改槽名保留、自动名重排。
+
+### 12.3 材质槽重建：为什么是 PolygonGroup
+
+Section 的 `MaterialIndex` 决定用哪个材质槽，而它来自网格描述里每个面的 PolygonGroup ID。所以「按颜色分材质槽」等价于「按颜色给面分 PolygonGroup」，同色同语义的面归到同一组，不需要几何连续。
+
+- **PolygonGroup ID 必须等于材质槽下标**：提交时 `Face.MatIndex` 取 `PolygonGroupID.GetValue()`，实现里复用原组 ID、按需补建、再从尾部删除多余组，保证 `0..N-1` 连续。
+- **`Materials` 不会自动扩充**：实测提交后槽位不会自己变长，必须显式重写，并让 `MaterialSlotName` / `ImportedMaterialSlotName` 与 PolygonGroup 名一致。
+- **语义跟着原槽走**：分组键含原槽的透明 / 遮罩 / 双面语义，避免纯色 MI 把半透明面变不透明。
+
+### 12.4 提交顺序（决定改动能否持久）
+
+1. `ModifyMeshDescription` 打开网格描述，先校验 PolygonGroup 是否连续；
+2. 用 `FStaticMeshAttributes` 的 `MaterialSlotName` 属性写槽名，再逐面 `SetPolygonPolygonGroup`；
+3. 从尾部删除多余 PolygonGroup，保证 `0..N-1`；
+4. `CommitMeshDescription` 提交；
+5. `BuildLODModel` + `Mesh->Build()` 重建 LOD 与渲染数据，`FSkinnedAssetCompilingManager::FinishCompilation` 等待异步构建完成；
+6. 核对材质下标是否越界、Section 数与预期是否一致（越界 / 空 Section 致命，数量差异只告警），最后 `PromptForCheckoutAndSave` 保存。
+
+### 12.5 关键实测结论
+
+| 结论 | 依据 |
+|---|---|
+| 改造必须落在网格描述上 | 这些怪物的 LOD0 由网格描述按 `PercentTriangles=0.5` 简化生成（例：BlackKnight 网格描述 4794 面 → 渲染 2396 面），提交后引擎按同一套简化设置重建，外观不变。 |
+| 只改 LODModel 不持久 | 编辑器 `Build()` 会从网格描述重建 LODModel，或命中 DDC 用缓存覆盖 Sections；实测改完保存、重开即回退成 1 个 Section。 |
+| 骨骼网格 UV 要从 vertex instance 读 | 骨骼网格的网格描述没有静态网格那套三角形 UV 索引（`GetTriangleUVIndices` 无效），UV 在 `MeshAttribute::VertexInstance::TextureCoordinate` 上。 |
+| 简化会吃掉极小色块 | LOD0 简化后面数过少的色块被丢弃，Section 数可能比色数少 1（实测 LizardWarrior_SK 14 色 → 13 Section），只告警不拦。 |
+| 方案可重复执行且持久 | 测试副本 11 个怪物 1 槽 → 7~20 槽（合计 152 槽），材质全部指向 `MI_Flat_<HEX>`，新进程重新加载后 Section 与槽位保持，源目录网格 mtime 未变。 |
+
 ## 附录 A：关键 API 索引
 
 | 用途 | 位置 |
