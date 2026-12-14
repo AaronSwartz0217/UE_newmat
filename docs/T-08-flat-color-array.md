@@ -1,0 +1,178 @@
+# T-08 纯色材质数组方案（场景像素材质矫正）
+
+> 状态：方案已定，待样本验证
+> 关联云文档：T-08 场景像素材质矫正（飞书 wiki）
+> 适用引擎：UE 5.4.4 源码版（`D:/UE54/UnrealEngine-5.4.4-release`）+ 工程 `D:/nibs`
+
+---
+
+## 1. 背景
+
+外部交付的怪物资产（SkeletalMesh + 动画）使用"像素点 UV"：每个面的 UV 收缩到共享调色板贴图的单个纹素上，视觉上是纯色平涂。
+
+这种做法的直接后果：
+
+- UV0 没有连续展开布局，无法承载细节贴图、效果贴图、溶解/描边等效果材质；
+- UV 不能参与任何依赖连续 UV 的后期处理；
+- 材质结构是"一张共享调色板 + 极少几个材质"，难以按效果需求派生。
+
+## 2. 目标与非目标
+
+### 目标
+
+1. UV0 重排为正常可用的展开布局（可用于细节/效果贴图）。
+2. 外观保持原有平涂配色（每个面的颜色不变）。
+3. 材质结构收敛为 **1 个父材质 + N 个纯色 MI**（即"纯色数组 + 父级材质"）。
+4. 资产原地修改：路径、蓝图引用、动画、关卡引用全部不变。
+5. 全流程：只读审计 → 预演 → 分批写入 → 批次回退。
+
+### 非目标
+
+- 不做 SkeletalMesh → StaticMesh 转换（怪物需要骨骼动画，且类型不同无法自动替换引用）。
+- 不做顶点色方案（MeshDescription 无颜色属性；骨骼网格顶点色是 per-vertex，每面一色需拆点，会牵动 SkinWeight 与 Morph）。
+- 不改骨骼、不动动画与动画蓝图。
+- 不做光照烘焙。
+
+## 3. 结论
+
+可行。
+
+- UV 展开与网格描述回写都有公开 API，且不需要重编引擎；
+- 颜色承载不依赖贴图，改为"按颜色切材质槽 + 每色一个纯色 MI"；
+- 代价是 draw call 随颜色数增长、Lit 后外观会变，需要通过颜色量化与槽数上限控制。
+
+## 4. 已核实的技术事实
+
+| 事实 | 结论与影响 |
+|---|---|
+| `FMeshDescription` 没有颜色属性 | 顶点色无法经网格描述回写；骨骼网格 `FSoftSkinVertex::Color` 是 per-vertex，每面一色必须拆点，影响 SkinWeight / Morph。故不采用顶点色。 |
+| UV 是 per-corner（vertex instance）属性 | 可以只改 UV、不动拓扑：不增删顶点，SkinWeight、Morph、动画与骨骼引用全部不变，可原地保存。 |
+| 骨骼网格支持按 LOD 读写网格描述 | `GetMeshDescription` / `CloneMeshDescription` / `CommitMeshDescription` 可用；Morph 在 5.4 以网格描述顶点属性存在，由 `UpgradeMorphTargets` 处理。 |
+| PolygonGroup 带材质槽名 | `FMeshDescriptionBuilder::AppendPolygonGroup(MaterialSlotName)` 设置 `MaterialSlotName`；提交后成为独立 Section。 |
+| Section 即 draw call | `FSkelMeshSection::MaterialIndex` 决定材质槽；每个 Section 一次 draw call + 一次骨骼矩阵绑定。 |
+| xatlas 随引擎提供且已加载 | `XAtlasWrapper::ComputeUVs` 为公开 API；编辑器已挂载 GeometryProcessing 与 UVEditor，无需重编引擎。 |
+
+## 5. 方案
+
+### 5.1 总览
+
+```
+审计（只读）
+  → 取色 + 颜色量化聚类
+  → 按（颜色 + 原槽语义）重组 PolygonGroup
+  → 重建材质槽 + 生成/复用纯色 MI
+  → UV0 展开（per-corner，不改拓扑）
+  → 提交网格描述 + 保存
+  → 变更日志 + 备份 + 批次回退
+```
+
+### 5.2 步骤 1：审计（只读）
+
+逐资产统计：
+
+- 面数、LOD 数、材质槽数、是否有 Morph、是否有透明/双面/遮罩槽；
+- 像素 UV 判定：逐面计算 UV 包围盒，是否小于一个纹素；像素 UV 面占比超过阈值即判定；
+- 颜色分布：按旧 UV 采样调色板，去重后的颜色数（预估材质槽数）；
+- 引用的调色板贴图、采样过滤模式、贴图尺寸。
+
+输出 CSV 到 `Saved/NibsT08`，供前后对比。
+
+### 5.3 步骤 2：取色与颜色量化
+
+- 每面用旧 UV0 的纹素中心从调色板采样，得到面颜色；
+- 用线性空间 RGB 距离做聚类量化，合并近似色（阈值可配，默认按视觉不可辨差异）；
+- 输出每个模型一份颜色表（颜色 → 面集合）。
+
+### 5.4 步骤 3：材质槽重组
+
+- 分组键 = **（量化后颜色，原材质槽语义）**。不能只按颜色：原模型的透明、双面、遮罩语义必须跟着走，否则透明面会变不透明；
+- 每个分组一个 PolygonGroup，设置 `MaterialSlotName` 为稳定命名（如 `T08_C03_Opaque`）；
+- 同色面不需要几何连续，直接归入同一 PolygonGroup 即可；
+- 多 LOD 统一使用 LOD0 的颜色表（其他 LOD 按最近面/同位置映射），避免 LOD 切换错材质。
+
+### 5.5 步骤 4：父材质与 MI
+
+- **父材质只做 1 个**（按语义变体最多 3 个：Opaque / TwoSided / Masked 或 Translucent）。每个父材质是一套 Shader，N 个父材质会有 N 套变体，不允许；
+- 父材质内容：纯色简单光照（Default Lit），颜色、粗糙度、高光、双面/遮罩全部参数化；
+- 颜色由 MI 的 Vector 参数承载，MI 按颜色值全局去重复用（同色共用一个 MI），统一目录与命名（如 `/Game/NibsTools/Generated/MI_Flat_<HEX>`）；
+- 可提供 Unlit 变体：若美术不接受光照后的明暗过渡，父材质切 Unlit，视觉与原资产一致。
+
+### 5.6 步骤 5：UV0 展开
+
+- 按 LOD 三角化（绑定姿态位置）→ xatlas 展开（按面角与平滑分组切岛、按纹素密度打包）；
+- 结果按原 corner 顺序写回 UV0，**不重建拓扑**；
+- 纯色材质不依赖 UV，展开后的 UV0 全部留给后续效果（细节贴图、UV 动画、溶解等）。
+
+### 5.7 步骤 6：提交、保存与回退
+
+- 逐 LOD `CommitMeshDescription` → 对齐 `USkeletalMesh::Materials` 槽位 → 保存资产；
+- 写入前把原资产文件复制到 `Saved/NibsT08/Backup/<批次ID>/`；
+- 变更日志使用单行 JSONL（便于回退解析），记录资产、颜色表、槽位映射、文件哈希；
+- 回退按批次整文件还原，回退后校验哈希一致。
+
+## 6. 模块拆解
+
+| 编号 | 模块 | 输入 | 输出 | 写资产 | 关键依赖 / 验收 |
+|---|---|---|---|---|---|
+| T-08.1 | 像素 UV 与颜色审计 | 目录 / 选中资产 / 当前关卡 | CSV：资产、面数、像素 UV 面占比、颜色数、贴图、LOD、材质槽、Morph | 否 | 只读；清单可稳定复现 |
+| T-08.2 | 取色与颜色量化 | 旧 UV0 + 调色板 | 每面颜色表、量化后颜色表 | 否 | 与原模型截图逐面比对无色差 |
+| T-08.3 | 材质槽重组 | 颜色表 + 原槽语义 | 新 PolygonGroup / Section 布局 | 预演否 / 应用是 | Section 数 ≤ 阈值；透明/双面语义保持 |
+| T-08.4 | 父材质与 MI | 颜色表 | 父材质 + 复用 MI | 是（新资产） | 父材质 ≤ 3 个变体；MI 全局去重 |
+| T-08.5 | UV0 重展开 | 各 LOD | 新 UV0（per-corner） | 预演否 / 应用是 | 拓扑、顶点数、权重、Morph 零变化 |
+| T-08.6 | 提交与回退 | 预演报告 | 单行 JSONL + 备份目录 | 是 | 整批回退后文件哈希一致 |
+| T-08.7 | 面板与报告 | 工具入口 | 审计 / 预演 / 执行 / 回退 | 否 | 回退入口内置面板；日志统一在 Saved |
+
+实现形态：项目内置编辑器模块（Type=Editor，例如 `NibsMeshTools`），注册到 NIBS 工具集与现有面板，不新建独立插件。网格描述写回、图集/颜色计算必须 C++，Python 只做入口与报告。
+
+## 7. 性能口径与阈值
+
+| 每模型颜色槽数 | 判断 |
+|---|---|
+| ≤ 8 | 推荐，基本无感 |
+| 9 ~ 16 | 可行，需按同屏怪物数量实测 |
+| > 16 | 建议提高量化阈值合并近似色；仍超限则降级为图集方案 |
+
+- 每个 Section = 一次 draw call + 一次骨骼矩阵绑定；骨骼网格多 Section 的成本高于静态网格；
+- 材质数不增加（父材质 1~3 个 + 全局 MI 池），但 Section 数会增加，需要在 Q3 上按"同屏怪物数 × 槽数"实测；
+- 贴图内存下降：不再需要每模型图集，仅保留原共享调色板（改造完成后可评估是否彻底移除）。
+
+## 8. 风险与规避
+
+| 风险 | 规避 |
+|---|---|
+| 外观从 Unlit 变 Lit，暗部变暗、出现高光 | 提供 Unlit 父材质变体；上线前用同视角对比截图确认 |
+| 颜色数过多导致 Section 暴涨 | 颜色量化阈值可配 + 每模型槽数硬上限；超限降级图集 |
+| 原材质槽语义丢失（透明/双面/遮罩） | 分组键包含原槽语义；预演阶段逐槽列出 |
+| 多 LOD 颜色/槽位不一致 | 统一使用 LOD0 颜色表；提交后逐 LOD 校验槽数 |
+| `Materials` 数组未按新 slot 自动扩充 | 提交前/后手动对齐槽位顺序与数量；需样本实测 |
+| MI 数量膨胀 | 全局按颜色值去重 + 固定生成目录 + 命名规范 |
+| 提交不可逆 | 写入前文件级备份；SVN 作为最终兜底 |
+| xatlas 耗时与内存 | 分批 + 限流并发，避免重演编译期内存压力 |
+| UV0 与光图冲突 | Quest 端不烘焙光照；PC 端如需光图，单独安排光图 UV 通道 |
+
+## 9. 验收标准
+
+- 外观：与原模型同角度截图逐面比对，纯色面无可感知色差（Lit 变体则确认美术已接受光照差异）。
+- UV：UV0 为连续岛、无翻转、面积利用率达到设定阈值，可直接用于效果贴图。
+- 数据：资产路径、蓝图/动画/关卡引用、骨骼、Morph、SkinWeight 全部不变。
+- 性能：材质数不增加；Section 数在阈值内；Q3 同屏实测帧率不低于基线。
+- 可回退：任一批次回退后资产文件哈希与备份一致，重开编辑器无引用丢失。
+
+## 10. 待验证项（依赖样本）
+
+1. `CommitMeshDescription` 是否会按新 `MaterialSlotName` 自动扩充 `USkeletalMesh::Materials`；若不会，需要手动 `SetMaterials` 对齐。
+2. 带 Morph 的样本在提交后形变、权重是否逐顶点一致。
+3. 实际颜色数分布（决定量化阈值与槽数上限）。
+4. 透明/双面槽在原资产中的占比与语义。
+5. Q3 上多 Section 骨骼网格的实测开销。
+
+## 附录 A：关键 API 索引
+
+| 用途 | 位置 |
+|---|---|
+| 骨骼网格网格描述读写 | `Engine/Source/Runtime/Engine/Classes/Engine/SkeletalMesh.h`（`GetMeshDescription` / `CloneMeshDescription` / `CommitMeshDescription`） |
+| 静态网格网格描述读写 | `Engine/Source/Runtime/Engine/Classes/Engine/StaticMesh.h` |
+| PolygonGroup 材质槽名 | `Engine/Source/Runtime/MeshConversion/Public/MeshDescriptionBuilder.h`（`AppendPolygonGroup(MaterialSlotName)`） |
+| Section 材质索引 | `Engine/Source/Runtime/Engine/Public/Rendering/SkeletalMeshLODModel.h`（`FSkelMeshSection::MaterialIndex`） |
+| UV 展开（xatlas） | `Engine/Plugins/Runtime/GeometryProcessing/Source/GeometryAlgorithms/Public/XAtlasWrapper.h`（`ComputeUVs`） |
+| 现有工具框架 | `D:/nibs/Content/Python/init_unreal.py`、`D:/nibs/Content/Python/NibsTools/` |
