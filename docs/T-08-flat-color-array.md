@@ -592,6 +592,51 @@ Section 的 `MaterialIndex` 决定用哪个材质槽，而它来自网格描述�
   - 烘焙：`UnrealEditor-Cmd.exe "D://nibs//Seamless.uproject" -run=pythonscript -script="D:/nibs/Saved/NibsT08/bake_xxxx.py" -unattended -nosplash -NullRHI -stdout -NoLogTimes`
   - 审计：把 script 换成 `D:/nibs/Saved/NibsT08/audit_xxxx_geo.py` / `compare_normals.py`
 
+## 17. yyyy：xxxx 的分材质（按色拆槽）版本（2026-12-15 11:59）
+
+目标：把 `/Game/NibsFFFFFFFFFFFFFFFFFFF/xxxx` 的 9 个骨骼网格做成「每个颜色一种材质」的分材质版本，输出 `/Game/NibsFFFFFFFFFFFFFFFFFFF/yyyy`。不重烘贴图、不重展 UV、不追求法线渐变，直接沿用插件已有的 T-08.2 / T-08.4 / T-08.5 流程（按原 BaseColor 贴图取色，每色一个纯色材质槽）。
+
+### 17.1 步骤
+
+1. **复制**：`EditorAssetLibrary.duplicate_asset` 把 `xxxx` 的 9 个 SkeletalMesh 原名复制到 `yyyy`（已存在则跳过）。
+2. **T-08.2 颜色表**：`NibsT08ColorTableLibrary.build_color_tables(9 个 yyyy 路径)`，得 9 张表、120 色。表按 yyyy 路径落 `Saved/NibsT08/ColorTables`（与 xxxx 同名的 4 张自动写 `<名>_color_table_<CRC>.json`，不覆盖原表）。
+3. **T-08.4 纯色材质**：允许根 `[/Game/RPGMonsterWave2PBR, /Game/NibsFFFFFFFFFFFFFFFFFFF]`，输出目录沿用 `/Game/RPGMonsterWave2PBR/NibsT08/Generated`（复用父材质 `M_NibsFlat_Opaque`）。94 个唯一色 MI：新建 51、复用 43。
+4. **T-08.5 应用槽位**：`NibsT08ApplyLibrary.apply_slot_rebuild(9 个路径, Options{SandboxRoot=yyyy, AllowedRoots=两根, GeneratedRoot=Generated, bSaveAssets=true})`。传入路径要带对象名（`/Game/.../yyyy/Beholder_SK.Beholder_SK`），否则 ResolveColorTable 匹配不到表。
+
+### 17.2 结果（yyyy，9 个网格，全部保存成功）
+
+| 模型 | 三角形 | 槽位 前→后 | 渲染 Section | 槽名示例 | 材质 |
+|---|---|---|---|---|---|
+| Beholder_SK | 2015 | 1 → 7 | 7 | T08_C01_D636EE_Opaque | MI_Flat_D636EE |
+| ChestMonster_SK | 1783 | 1 → 21 | 21 | T08_C01_DEA95F_Opaque | MI_Flat_DEA95F |
+| FlyingDemon_SK | 6410 | 1 → 13 | 13 | T08_C01_2F0C83_Opaque | MI_Flat_2F0C83 |
+| SK_BlueSlime | 3320 | 1 → 5 | 5 | T08_C01_0883EF_Opaque | MI_Flat_0883EF |
+| SK_FlameKnight | 8018 | 1 → 13 | 13 | T08_C01_096801_Opaque | MI_Flat_096801 |
+| SK_LittleDemon | 6822 | 1 → 11 | 11 | T08_C01_C20808_Opaque | MI_Flat_C20808 |
+| SK_SkeletonMage1 | 5102 | 1 → 28 | 28 | T08_C01_0A2AA3_Opaque | MI_Flat_0A2AA3 |
+| SK_StarFish | 4252 | 1 → 10 | 10 | T08_C01_F226F8_Opaque | MI_Flat_F226F8 |
+| WormMonster_SK | 2250 | 1 → 12 | 12 | T08_C01_DEA95F_Opaque | MI_Flat_DEA95F |
+
+- 合计 120 个材质槽、94 个唯一纯色 MI（全部为 `MaterialInstanceConstant`，父材质 `M_NibsFlat_Opaque`）。
+- 每个槽名 `T08_C<序号>_<HEX>_Opaque`，对应材质 `MI_Flat_<HEX>`；软件加载 9 个资产核对槽数 = 渲染 Section 数，`BaseColor` 参数与槽名 HEX 换算值逐个一致（0 处不符）。
+- 面数：各槽面数之和 = 该网格三角形数（无面丢失）。
+- 法线/几何沿用原网格描述：与 xxxx 的网格描述法线平均差 0~0.009°、最大 0.05°（5° 内 100%）；渲染法线 99.7%~100% 在 5° 内（重建后 Section 拆分导致顶点数变多，如 Beholder 882→1084）。T-08.5 的切线匹配率 9/9 = 1.0。
+- 源目录 `xxxx` 全部文件 mtime 未变（11:19）；`yyyy` 9 个文件保存时间 2026-12-15 11:59:17~11:59:19。
+
+### 17.3 脚本与数据
+
+- 准备（复制 + 颜色表 + Mi）：`Saved/NibsT08/yyyy_prepare.py` → `yyyy_prepare.json`
+- 应用（T-08.5）：`Saved/NibsT08/yyyy_apply.py` → `yyyy_apply.json`
+- 校验：`Saved/NibsT08/verify_yyyy.py` → `yyyy_verify.json`
+- 汇总：`Saved/NibsT08/yyyy_summary.json`、`ApplyReports/T08_Apply_yyyy_Summary_20261215.json`
+- 备份：运行前把 ColorTables / SlotLayouts / MaterialPlans 备份到 `Saved/NibsT08/_bak_yyyy/`
+
+### 17.4 注意点
+
+- `apply_slot_rebuild`（ApplySlotRebuild）**会强制 bApply=true**，只探测请用 `probe_slot_rebuild`；本次首调用即完成 9/9 应用。
+- 同一资产**不要重复调用 apply_slot_rebuild**：槽位变成纯色 MI 后再跑，`SlotInfo` 找不到原调色板贴图（Wave4 的 `T_BasecolorDefault` 不在允许根内），会以「没有可读的调色板贴图」跳过；本次误跑第二次只对 4 个可重入（幂等），最终状态已校验无误。
+- 允许写入根本次用 Options 传入，未改 `allowed_roots.txt`。
+
 ## 附录 A：关键 API 索引
 
 | 用途 | 位置 |
