@@ -667,36 +667,6 @@ Section 的 `MaterialIndex` 决定用哪个材质槽，而它来自网格描述�
   5. 报告目录：打开烘焙报告 / 审计输出；底部状态栏显示每次执行结果。
 - 展开方式：编辑器菜单 `Tools > NIBS > 打开 T-08 便捷面板`（可停靠）。
 
-## 18. 覆盖率加权采样（1359）与 T-08 便捷面板（2026-12-15 14:10）
-
-### 18.1 采样层改动（NibsT08Types.h / NibsT08Internal.* / NibsT08Unwrap.cpp）
-
-原贴图是 512×512 的 16×16 调色板（每格 32px 纯平色，格间零过渡像素），原版「过渡自然」来自 GPU 双线性 + mip 链。我们原管线在采样阶段用最近邻 + 两道取众数门 + 小面质心平铺，边界软边靠后处理模糊涂抹，位置与形状都对不上原图。新增可选开关（默认关闭，不影响旧结果）：
-
-- `bBakeCoverageSampling`（默认 false）：每个烘焙纹素取 N×N 子样本（`BakeCoverageSubsamples`，默认 4 → 16 次），子样本回旧 UV 用 `FPaletteSampler::SampleUVBilinear`（线性空间双线性）取原贴图，全程线性空间平均；**不做 CombineSubsamples / BoxDownsample 的取众数门控，也不走 flatten_faces 质心平铺**；BakeSupersampleScale 自动按 1 处理。
-- 边界平滑仍在后处理按 `BakeSmoothRadius` / `BakeSmoothEdgeDelta` 执行（可设 0 关闭）。
-
-### 18.2 产物：/Game/NibsFFFFFFFFFFFFFFFFFFF/1359（ChestMonster 三版）
-
-| 网格 | 覆盖采样 | 后处理 delta/r | 岛 | 覆盖率 | 颜色自检 | 槽位 |
-|---|---|---|---|---|---|---|
-| ChestMonster_SK_s0 | 4×4 双线性 | 3 / 0（不平滑） | 175 | 53.7% | 1464/1783 | 双槽 |
-| ChestMonster_SK_s1 | 4×4 双线性 | 3 / 1 | 175 | 53.7% | 1464/1783 | 双槽 |
-| ChestMonster_SK_s2 | 4×4 双线性 | 3 / 2 | 175 | 53.7% | 1464/1783 | 双槽 |
-
-说明：颜色自检从旧版 1783/1783 降到 1464/1783（82%），原因是自检拿「质心所在纹素」和「旧 UV 质心最近邻色」比，阈值 24；覆盖率采样会在色界纹素产生真实中间色，这些三角形（约 18%）必然判为不同。这属于自检口径与新采样语义的差异，不是烘焙失败。产物：`1359/ChestMonster_SK_s0|s1|s2.uasset`、`1359/Textures/T_Baked_ChestMonster_SK_s*`、`1359/Materials/M_T08_Baked_ChestMonster_SK_s*`；脚本 `Saved/NibsT08/bake_1359.py`，结果 `bake_1359.json`。
-
-### 18.3 便捷面板（SNibsT08Panel）
-
-- 代码：`Public/NibsT08Panel.h`、`Private/NibsT08Panel.cpp`；`NibsT08Menu.cpp` 注册 NomadTab（ID `NibsT08Panel`）并在 `Tools > NIBS` 增加「打开 T-08 便捷面板」。
-- 面板分区（全部可点击）：
-  1. 展开 + 烘焙：允许写入根文本框、烘焙选中网格 / 当前目录按钮；
-  2. 颜色边界：5 个预设按钮——现版 d8/r3、均衡 d3/r3、柔化 d3/r5、覆盖采样 s1(d3/r1)、覆盖采样 s2(d3/r2)；覆盖率加权采样开关、子采样 N、平滑半径、边界阈值；
-  3. 采样 / UV / 打包参数：贴图边长、UV 间距、超采样倍率、2×2 超采样、小面平铺及其阈值、双区槽、效果区容差、图表迭代/代价；
-  4. 分材质阶段：审计、生成颜色表、生成纯色材质、探测槽位重建、应用槽位重建（针对当前目录）；
-  5. 报告目录：打开烘焙报告 / 审计输出；底部状态栏显示每次执行结果。
-- 展开方式：编辑器菜单 `Tools > NIBS > 打开 T-08 便捷面板`（可停靠）。
-
 ## 附录 A：关键 API 索引
 
 | 用途 | 位置 |
