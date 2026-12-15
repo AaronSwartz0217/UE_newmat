@@ -45,6 +45,11 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "NIBS|T08", meta = (DisplayName = "T-08.5 应用纯色槽位：内容目录"))
 	static bool ApplySlotRebuildForContentPath(const FString& RootPath, const FNibsT08ApplyOptions& Options, FNibsT08ApplyResult& OutResult);
 
+	/** 双区域：效果区一个槽、其余一个槽（材质默认沿用原材质）；bApply=false 只探测 */
+	UFUNCTION(BlueprintCallable, Category = "NIBS|T08", meta = (DisplayName = "T-08.6 双区域拆分：内容目录"))
+	static bool ApplyDualZoneForContentPath(const FString& RootPath, const TArray<FString>& EffectZoneColors,
+		const FString& EffectSlotName, const FString& BaseSlotName, bool bApply, FNibsT08ApplyResult& OutResult);
+
 	/** 报告目录（Saved/NibsT08/ApplyReports） */
 	UFUNCTION(BlueprintPure, Category = "NIBS|T08", meta = (DisplayName = "T-08.5 报告目录"))
 	static FString GetApplyReportDir();

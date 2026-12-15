@@ -12,11 +12,15 @@
 #include "Misc/Parse.h"
 #include "Modules/ModuleManager.h"
 #include "Rendering/MultiSizeIndexContainer.h"
+#include "Rendering/SkeletalMeshLODModel.h"
 #include "Rendering/SkeletalMeshLODRenderData.h"
+#include "Rendering/SkeletalMeshModel.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "Rendering/StaticMeshVertexBuffer.h"
 #include "RHIFeatureLevel.h"
 #include "StaticMeshAttributes.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogNibsT08Internal, Log, All);
 
 namespace NibsT08
 {
@@ -540,6 +544,194 @@ namespace NibsT08
 
 		OutPaletteName = TEXT("None");
 		return false;
+	}
+
+	// ------------------------------------------------------------------
+	// 切线回填
+	// ------------------------------------------------------------------
+
+	float RestoreImportedTangents(USkeletalMesh* Mesh, int32 LodIndex, FMeshDescription& MeshDescription)
+	{
+		FStaticMeshAttributes Attributes(MeshDescription);
+		if (!Attributes.GetVertexInstanceNormals().IsValid() || !Attributes.GetVertexInstanceTangents().IsValid())
+		{
+			Attributes.Register();
+		}
+
+		auto Positions = Attributes.GetVertexPositions();
+		auto Normals = Attributes.GetVertexInstanceNormals();
+		auto Tangents = Attributes.GetVertexInstanceTangents();
+		auto BinormalSigns = Attributes.GetVertexInstanceBinormalSigns();
+		auto UVs = Attributes.GetVertexInstanceUVs();
+		if (!Normals.IsValid() || !Tangents.IsValid())
+		{
+			return 0.f;
+		}
+
+		// 1) 先看网格描述自带的法线是否完整。
+		//    导入时写入网格描述的角点法线就是原始平滑法线（渐变来源），
+		//    用另一套顶点去「回填」只会覆盖掉它们，反而把渐变弄坏。
+		int32 Total = 0;
+		int32 ZeroNormal = 0;
+		for (const FVertexInstanceID InstanceID : MeshDescription.VertexInstances().GetElementIDs())
+		{
+			++Total;
+			if (Normals.Get(InstanceID).IsNearlyZero())
+			{
+				++ZeroNormal;
+			}
+		}
+		if (Total == 0)
+		{
+			return 0.f;
+		}
+
+		auto RunSelfCheck = [&]()
+		{
+			int32 FlatCorners = 0;
+			int32 ComparedCorners = 0;
+			int32 EmptyCorners = 0;
+			double SumDeviation = 0.0;
+			for (const FTriangleID TriangleID : MeshDescription.Triangles().GetElementIDs())
+			{
+				const TArrayView<const FVertexInstanceID> Instances = MeshDescription.GetTriangleVertexInstances(TriangleID);
+				if (Instances.Num() < 3)
+				{
+					continue;
+				}
+				const FVector3f P0 = Positions[MeshDescription.GetVertexInstanceVertex(Instances[0])];
+				const FVector3f P1 = Positions[MeshDescription.GetVertexInstanceVertex(Instances[1])];
+				const FVector3f P2 = Positions[MeshDescription.GetVertexInstanceVertex(Instances[2])];
+				const FVector3f FaceNormal = FVector3f::CrossProduct(P1 - P0, P2 - P0).GetSafeNormal();
+				if (FaceNormal.IsNearlyZero())
+				{
+					continue;
+				}
+				for (const FVertexInstanceID Instance : Instances)
+				{
+					++ComparedCorners;
+					const FVector3f CornerNormal = Normals.Get(Instance);
+					if (CornerNormal.IsNearlyZero())
+					{
+						++EmptyCorners;
+						continue;
+					}
+					// 导入数据的法线朝向与面绕序可能相反，取绝对值判断是否与面法线重合（硬边）
+					const float AbsDot = FMath::Abs(FVector3f::DotProduct(CornerNormal.GetSafeNormal(), FaceNormal));
+					SumDeviation += FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(AbsDot, 0.f, 1.f)));
+					if (AbsDot > 0.99985f)
+					{
+						++FlatCorners;
+					}
+				}
+			}
+			if (ComparedCorners > 0)
+			{
+				UE_LOG(LogNibsT08Internal, Log,
+					TEXT("[NibsT08] LOD%d 法线自检：面片硬边角点 %d/%d (%.1f%%)，空法线 %d，与面法线平均夹角 %.1f°（越小越接近平滑渐变）"),
+					LodIndex, FlatCorners, ComparedCorners,
+					100.f * static_cast<float>(FlatCorners) / static_cast<float>(ComparedCorners),
+					EmptyCorners, static_cast<float>(SumDeviation / ComparedCorners));
+			}
+		};
+
+		if (ZeroNormal == 0)
+		{
+			UE_LOG(LogNibsT08Internal, Log,
+				TEXT("[NibsT08] LOD%d 保留网格描述原法线 %d/%d（未覆盖，平滑渐变保持原样）"),
+				LodIndex, Total, Total);
+			RunSelfCheck();
+			return 1.f;
+		}
+
+		// 2) 只有缺失（零向量）法线才需要回填：从原始 LOD 顶点按最近位置容错匹配，仅补空位
+		const FSkeletalMeshModel* ImportedModel = Mesh ? Mesh->GetImportedModel() : nullptr;
+		if (!ImportedModel || !ImportedModel->LODModels.IsValidIndex(LodIndex))
+		{
+			RunSelfCheck();
+			return static_cast<float>(Total - ZeroNormal) / static_cast<float>(Total);
+		}
+		TArray<FSoftSkinVertex> OriginalVerts;
+		ImportedModel->LODModels[LodIndex].GetVertices(OriginalVerts);
+		if (OriginalVerts.Num() == 0)
+		{
+			RunSelfCheck();
+			return static_cast<float>(Total - ZeroNormal) / static_cast<float>(Total);
+		}
+
+		// 位置键给一个宽松的网格索引：同键内取最近的实际位置，容忍小数点后的量化误差
+		TMap<FString, TArray<int32>> CoarseLookup;
+		CoarseLookup.Reserve(OriginalVerts.Num());
+		auto MakeCoarseKey = [](const FVector3f& Position)
+		{
+			return FString::Printf(TEXT("%d_%d_%d"),
+				FMath::RoundToInt(Position.X * 10.f),
+				FMath::RoundToInt(Position.Y * 10.f),
+				FMath::RoundToInt(Position.Z * 10.f));
+		};
+		for (int32 Index = 0; Index < OriginalVerts.Num(); ++Index)
+		{
+			CoarseLookup.FindOrAdd(MakeCoarseKey(FVector3f(OriginalVerts[Index].Position))).Add(Index);
+		}
+
+		int32 Filled = 0;
+		int32 StillEmpty = 0;
+		for (const FVertexInstanceID InstanceID : MeshDescription.VertexInstances().GetElementIDs())
+		{
+			if (!Normals.Get(InstanceID).IsNearlyZero())
+			{
+				continue;
+			}
+			const FVertexID VertexID = MeshDescription.GetVertexInstanceVertex(InstanceID);
+			if (!MeshDescription.IsVertexValid(VertexID))
+			{
+				++StillEmpty;
+				continue;
+			}
+			const FVector3f Position = Positions[VertexID];
+			const TArray<int32>* Candidates = CoarseLookup.Find(MakeCoarseKey(Position));
+			int32 BestIndex = INDEX_NONE;
+			if (Candidates)
+			{
+				float BestDistance = MAX_flt;
+				for (const int32 Candidate : *Candidates)
+				{
+					const float Distance = FVector3f::DistSquared(Position, FVector3f(OriginalVerts[Candidate].Position));
+					if (Distance < BestDistance)
+					{
+						BestDistance = Distance;
+						BestIndex = Candidate;
+					}
+				}
+			}
+			if (BestIndex == INDEX_NONE)
+			{
+				++StillEmpty;
+				continue;
+			}
+			const FSoftSkinVertex& Source = OriginalVerts[BestIndex];
+			const FVector3f Normal = FVector3f(Source.TangentZ.X, Source.TangentZ.Y, Source.TangentZ.Z).GetSafeNormal();
+			const FVector3f TangentX = Source.TangentX.GetSafeNormal();
+			if (Normal.IsNearlyZero() || TangentX.IsNearlyZero())
+			{
+				++StillEmpty;
+				continue;
+			}
+			Normals.Set(InstanceID, Normal);
+			Tangents.Set(InstanceID, TangentX);
+			if (BinormalSigns.IsValid())
+			{
+				const float Sign = FVector3f::DotProduct(FVector3f::CrossProduct(Normal, TangentX), Source.TangentY) < 0.f ? -1.f : 1.f;
+				BinormalSigns.Set(InstanceID, Sign);
+			}
+			++Filled;
+		}
+
+		UE_LOG(LogNibsT08Internal, Log,
+			TEXT("[NibsT08] LOD%d 仅回填空法线 %d/%d（原有法线保留，仍为空 %d，原始顶点 %d）"),
+			LodIndex, Filled, Total, StillEmpty, OriginalVerts.Num());
+		RunSelfCheck();
+		return static_cast<float>(Total - StillEmpty) / static_cast<float>(Total);
 	}
 }
 

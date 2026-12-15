@@ -34,7 +34,11 @@ public class NibsMeshTools : ModuleRules
 			"JsonUtilities",
 			// T-08.4 创建父材质 / MI 与测试副本复制
 			"AssetTools",
-			"MaterialEditor"
+			"MaterialEditor",
+			// T-08.7 全量重展开 UV0（xatlas）与烘焙
+			"GeometryAlgorithms",
+			// 只读几何审计：骨骼网格描述里的法线 / 顶点色属性
+			"SkeletalMeshDescription"
 		});
 	}
 }

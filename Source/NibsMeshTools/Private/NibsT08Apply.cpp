@@ -21,6 +21,8 @@
 #include "NibsT08ColorTable.h"
 #include "NibsT08Internal.h"
 #include "NibsT08Material.h"
+#include "Rendering/SkeletalMeshLODModel.h"
+#include "Rendering/SkeletalMeshModel.h"
 #include "Rendering/SkeletalMeshLODRenderData.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "Serialization/JsonSerializer.h"
@@ -448,8 +450,10 @@ namespace
 		USkeletalMesh* Mesh,
 		const FLODWork& Work,
 		const TArray<FTargetSlot>& Targets,
+		float& OutTangentMatchRatio,
 		FString& OutFail)
 	{
+		OutTangentMatchRatio = 1.f;
 		Mesh->ModifyMeshDescription(Work.LodIndex, /*bInAlwaysMarkPackageDirty*/ true);
 
 		FMeshDescription* MeshDescription = Mesh->GetMeshDescription(Work.LodIndex);
@@ -533,6 +537,9 @@ namespace
 		{
 			MeshDescription->DeletePolygonGroup(OldGroupIDs[Index]);
 		}
+
+		// 提交前把原始切线写回顶点实例，避免重建时顶点被过度合并（1084 -> 882）
+		OutTangentMatchRatio = RestoreImportedTangents(Mesh, Work.LodIndex, *MeshDescription);
 
 		return true;
 	}
@@ -784,6 +791,77 @@ namespace
 			OutFail = TEXT("没有可重建的槽位（颜色表与网格没有交集）");
 			return false;
 		}
+
+		// 双区域模式：效果区一个槽、其余一个槽，材质默认沿用原材质
+		TSet<int32> EffectBins;
+		if (Options.bDualZone)
+		{
+			TArray<FString> RequestedHexes;
+			for (const FString& Hex : Options.EffectZoneColors)
+			{
+				RequestedHexes.Add(Hex.Replace(TEXT("#"), TEXT("")).ToUpper());
+			}
+			for (int32 BinIndex = 0; BinIndex < ColorTable.Colors.Num(); ++BinIndex)
+			{
+				const FString BinHex = ColorTable.Colors[BinIndex].Hex.Replace(TEXT("#"), TEXT("")).ToUpper();
+				if (RequestedHexes.Contains(BinHex))
+				{
+					EffectBins.Add(BinIndex);
+				}
+			}
+			if (EffectBins.Num() == 0)
+			{
+				int32 BestBin = INDEX_NONE;
+				int32 BestFaces = -1;
+				for (int32 BinIndex = 0; BinIndex < ColorTable.Colors.Num(); ++BinIndex)
+				{
+					if (ColorTable.Colors[BinIndex].bExcluded)
+					{
+						continue;
+					}
+					if (ColorTable.Colors[BinIndex].FaceCount > BestFaces)
+					{
+						BestFaces = ColorTable.Colors[BinIndex].FaceCount;
+						BestBin = BinIndex;
+					}
+				}
+				if (BestBin != INDEX_NONE)
+				{
+					EffectBins.Add(BestBin);
+				}
+			}
+
+			Targets.Reset();
+			SlotIndexByKey.Reset();
+			for (int32 Zone = 0; Zone < 2; ++Zone)
+			{
+				FTargetSlot Target;
+				Target.bFallback = true; // 沿用原材质，不走纯色 MI
+				if (Options.DualZoneSlotNames.IsValidIndex(Zone) && !Options.DualZoneSlotNames[Zone].IsEmpty())
+				{
+					Target.SlotName = SanitizeSlotName(Options.DualZoneSlotNames[Zone]);
+				}
+				else
+				{
+					Target.SlotName = Zone == 0 ? FString(TEXT("T08_Zone_Effect")) : FString(TEXT("T08_Zone_Base"));
+				}
+				if (OriginalSlots.Num() > 0)
+				{
+					Target.Material = OriginalSlots[0].Material;
+					Target.MaterialPath = OriginalSlots[0].Material ? OriginalSlots[0].Material->GetPathName() : FString();
+				}
+				if (Options.DualZoneMaterialPaths.IsValidIndex(Zone) && !Options.DualZoneMaterialPaths[Zone].IsEmpty())
+				{
+					if (UMaterialInterface* Loaded = LoadObject<UMaterialInterface>(nullptr, *Options.DualZoneMaterialPaths[Zone]))
+					{
+						Target.Material = Loaded;
+						Target.MaterialPath = Loaded->GetPathName();
+					}
+				}
+				Targets.Add(Target);
+			}
+		}
+
 		if (Targets.Num() > Options.MaxSlots)
 		{
 			OutFail = FString::Printf(TEXT("目标槽数 %d 超过上限 %d，请先合并颜色"), Targets.Num(), Options.MaxSlots);
@@ -832,6 +910,20 @@ namespace
 				const FString Semantic = SlotSemantics.IsValidIndex(SrcSlot) ? SlotSemantics[SrcSlot] : FString(TEXT("Unknown"));
 				const int32* Found = SlotIndexByKey.Find(FString::Printf(TEXT("%d|%s"), BinIndex, *Semantic));
 				Work.PolygonSlot[PolygonValue] = Found ? *Found : INDEX_NONE;
+			}
+		}
+
+		// 双区域：面直接按是否属于效果区分到 0（效果区）/ 1（其余）
+		if (Options.bDualZone)
+		{
+			for (FLODWork& Work : Works)
+			{
+				Work.PolygonSlot.Init(1, Work.PolygonBin.Num());
+				for (int32 PolygonValue = 0; PolygonValue < Work.PolygonBin.Num(); ++PolygonValue)
+				{
+					const int32 BinIndex = Work.PolygonBin[PolygonValue];
+					Work.PolygonSlot[PolygonValue] = (BinIndex != INDEX_NONE && EffectBins.Contains(BinIndex)) ? 0 : 1;
+				}
 			}
 		}
 
@@ -917,14 +1009,33 @@ namespace
 		Mesh->Modify();
 		Mesh->GetMaterials() = NewMaterials;
 
+		// 记录原始渲染顶点数（用前面已取的 RenderDataBefore）
+		if (RenderDataBefore)
+		{
+			for (FNibsT08ApplyLODResult& LODResult : OutResult.Lods)
+			{
+				if (RenderDataBefore->LODRenderData.IsValidIndex(LODResult.LodIndex))
+				{
+					LODResult.OriginalVertexCount = static_cast<int32>(
+						RenderDataBefore->LODRenderData[LODResult.LodIndex].StaticVertexBuffers.PositionVertexBuffer.GetNumVertices());
+				}
+			}
+		}
+
 		// 2) 逐 LOD 重画 PolygonGroup
 		TArray<FString> ApplyFails;
-		for (const FLODWork& Work : Works)
+		for (int32 WorkIndex = 0; WorkIndex < Works.Num(); ++WorkIndex)
 		{
+			const FLODWork& Work = Works[WorkIndex];
 			FString FailReason;
-			if (!ApplyLOD(Mesh, Work, Targets, FailReason))
+			float TangentMatchRatio = 1.f;
+			if (!ApplyLOD(Mesh, Work, Targets, TangentMatchRatio, FailReason))
 			{
 				ApplyFails.Add(FString::Printf(TEXT("LOD%d：%s"), Work.LodIndex, *FailReason));
+			}
+			else if (OutResult.Lods.IsValidIndex(WorkIndex))
+			{
+				OutResult.Lods[WorkIndex].TangentMatchRatio = TangentMatchRatio;
 			}
 		}
 		if (ApplyFails.Num() > 0)
@@ -959,6 +1070,9 @@ namespace
 			const FSkeletalMeshLODRenderData& LODData = RenderData->LODRenderData[LODResult.LodIndex];
 			LODResult.SectionCountAfter = LODData.RenderSections.Num();
 			LODResult.bCommitted = true;
+
+			LODResult.RebuiltVertexCount = static_cast<int32>(
+				LODData.StaticVertexBuffers.PositionVertexBuffer.GetNumVertices());
 
 			bool bBadMaterial = false;
 			int32 RenderTriangles = 0;
@@ -1274,6 +1388,31 @@ bool UNibsT08ApplyLibrary::ApplySlotRebuild(const TArray<FString>& AssetPaths, c
 	SortedPaths.Sort();
 	RunBatch(SortedPaths, TEXT("Selected"), ApplyOptions, OutResult);
 	return OutResult.ModifiedCount > 0;
+}
+
+bool UNibsT08ApplyLibrary::ApplyDualZoneForContentPath(const FString& RootPath, const TArray<FString>& EffectZoneColors,
+	const FString& EffectSlotName, const FString& BaseSlotName, bool bApply, FNibsT08ApplyResult& OutResult)
+{
+	TArray<FString> AssetPaths = CollectMeshPaths(RootPath);
+	FNibsT08ApplyOptions Options;
+	Options.bDualZone = true;
+	Options.EffectZoneColors = EffectZoneColors;
+	Options.bApply = bApply;
+	Options.DualZoneSlotNames.Add(EffectSlotName);
+	Options.DualZoneSlotNames.Add(BaseSlotName);
+
+	if (AssetPaths.Num() == 0)
+	{
+		OutResult = FNibsT08ApplyResult();
+		OutResult.SandboxRoot = Options.SandboxRoot;
+		OutResult.OutputDir = ResolveOutputDir(Options);
+		OutResult.Message = FString::Printf(TEXT("目录下没有网格：%s"), *RootPath);
+		return false;
+	}
+
+	AssetPaths.Sort();
+	RunBatch(AssetPaths, FPaths::GetCleanFilename(RootPath) + TEXT("_DualZone"), Options, OutResult);
+	return OutResult.MeshCount > 0;
 }
 
 bool UNibsT08ApplyLibrary::ApplySlotRebuildForContentPath(const FString& RootPath, const FNibsT08ApplyOptions& Options, FNibsT08ApplyResult& OutResult)

@@ -23,6 +23,7 @@ NIBS 工具集 T-08「场景像素材质矫正」的方案与实现仓库。
 ```
 docs/                     方案与验收文档
 Source/NibsMeshTools/     内置编辑器模块（Type=Editor）
+Scripts/                  复现脚本（批量烘焙 / 几何审计 / yyyy 分材质）
 ```
 
 工具编号沿用 NIBS 工具集 T-XX 体系，日志与备份统一放在工程 `Saved/NibsT08/` 下。
@@ -104,7 +105,34 @@ JSON 字段名是 lowerCamelCase（`assetPath`、`colors`、`overrides`、`bExcl
   - LOD0 简化会吃掉面数过少的小色块，Section 数可能比色数少 1（实测 LizardWarrior_SK 14 色 → 13 个 Section），只提示不拦；
 - 实测（`/Game/NibsT08Sandbox/RPGMonsterWave2PBR`，11 个怪物副本）：11/11 全部 1 槽 → 7~20 槽（合计 152 槽），材质全部指向 `MI_Flat_<HEX>`，新进程重新加载后 Section 与槽保持不变；源目录 11 个网格 mtime 全部未变。
 
+### T-08.6 双区域拆分（已实现）
+
+- 接口：`UNibsT08ApplyLibrary::ApplyDualZoneForContentPath`（`bApply=false` 只探测）；
+- 做法：效果区颜色归一个槽 `T08_Zone_Effect`、其余归 `T08_Zone_Base`；材质默认沿用原材质，可用 `DualZoneSlotNames` / `DualZoneMaterialPaths` 覆盖；
+- 用途：`xxxxbaked` 这类只保留「效果区 + 本体」两槽材质的变体（两者共用一张 BaseColor 烘焙贴图）。
+
+### T-08.7 全量重展开 UV0 + 烘焙（已实现，xxxx → xxxxbaked）
+
+- 模块：`Public/NibsT08Unwrap.h` + `Private/NibsT08Unwrap.cpp`（xatlas 展开、像素级烘焙、边界定向平滑、顶点色调制）；`Public/NibsT08GeoAudit.h` + `Private/NibsT08GeoAudit.cpp`（只读几何审计）；参数与结果类型见 `NibsT08Types.h`；
+- 菜单：`Tools > NIBS > NIBS T-08.7 展开 + 烘焙：当前目录 / 选中资产`；核心参数：`texture_size`、`padding`、`dual_zone`、`effect_zone_colors`、`color_tolerance`、`supersample_bake`、`bake_smooth_radius`（默认 3）、`bake_smooth_edge_delta`（默认 8）；
+- 2026-12-15 关键修复：
+  - `RestoreImportedTangents`：**保留网格描述原有平滑法线，不再覆盖**；仅当角点法线为零向量（缺失）时才从原始顶点按最近位置容错回填。旧逻辑按位置键用 ImportedModel 顶点回填，命中只有 20.4%~35.0%，把平滑法线覆盖成错位法线，导致重烘后观感变平、出现硬片感；
+  - 法线自检改用 `|dot(N, FaceNormal)|` 判硬边（导入法线朝向可能与面绕序相反），并输出与面法线的平均夹角；
+  - 顶点色调制：`GatherCorners` 读取顶点实例色，`BakeToPixels` 写纹素前按重心插值线性乘入贴图；源顶点色全白自动跳过（`xxxx` 的 9 个网格实测全白，没有顶点色渐变可烘，报告记 `vertexColorNote`）；
+  - 色块边界定向平滑：8 邻域 sRGB 色差 > `bake_smooth_edge_delta` 的带内做 3×3 加权平均（十字 1.0、斜向 0.5，线性空间混合），每轮外扩 1 texel，默认半径 3（过渡带宽约 6 texel），该规则只作用于边界带、不跨 gutter；
+- 实测（`xxxx` → `xxxxbaked`，9 个网格，1024，双槽 `T08_Zone_Effect` + `T08_Zone_Base`）：颜色自检 100%；网格描述法线与源逐角点平均差 ≤0.009°、最大 0.05°（唯一法线数逐个相同）；渲染法线 97.7%~100% 在 5° 内；产物 9 网格 + 9 贴图 + 9 材质；
+- 只读审计：`UNibsT08GeoAuditLibrary::AuditMesh / AuditContentPath / CompareRenderNormals`，输出含法线与顶点色统计的 JSON 文本；
+- 已知限制：源材质 `DefaultPBR_MAT` 有 BaseColor / Metallic / Roughness / Emissive 四通道，烘焙材质目前只接 BaseColor（其余通道未烘），发光部件与金属/粗糙度表现会和源不同（详见 `docs/T-08-flat-color-array.md` 第 15 节）。
+
+### yyyy：分材质（按色拆槽）版本（2026-12-15 11:59）
+
+- 输出：`/Game/NibsFFFFFFFFFFFFFFFFFFF/yyyy`（`xxxx` 的 9 个网格副本）；不重烘贴图、不重展 UV，复用 T-08.2 → T-08.4 → T-08.5：颜色表 9 张 / 120 色，纯色 MI 94 个（新建 51、复用 43，父材质 `M_NibsFlat_Opaque` 复用），槽位 1 → 7/21/13/5/13/11/28/10/12（合计 120 槽）；
+- 每个槽名 `T08_C<序号>_<HEX>_Opaque`，材质 `MI_Flat_<HEX>`（位于 `/Game/RPGMonsterWave2PBR/NibsT08/Generated`）；
+- 校验：槽数 = 渲染 Section 数；MI `BaseColor` 与槽名 HEX 一致（0 处不符）；各槽面数之和 = 网格三角形数；网格描述法线与 `xxxx` 平均差 0~0.009°（5° 内 100%）；源 `xxxx` mtime 未变；
+- 注意：`apply_slot_rebuild` 会强制 `bApply=true`（只探测请用 `probe_slot_rebuild`）；**不要对已拆槽资产重复调用**，槽材质变成纯色 MI 后再跑会因找不到原调色板贴图（Wave4 的 `T_BasecolorDefault` 不在允许根内）而跳过。
+
 ### 后续
+
 
 - T-08.5b UV0 重展开（per-corner，不增删顶点；网格描述已确认带 UV0）
 - T-08.6 提交与批次回退（备份 + 单行 JSONL）

@@ -741,6 +741,18 @@ struct FNibsT08ApplyLODResult
 	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
 	bool bCommitted = false;
 
+	/** 提交前原始 LOD 顶点数（用于核对重建是否发生顶点合并） */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 OriginalVertexCount = 0;
+
+	/** 重建后 LOD 顶点数 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 RebuiltVertexCount = 0;
+
+	/** 从原始 LOD 顶点把切线写回网格描述的匹配比例（1 表示全部按位置+UV 对上） */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	float TangentMatchRatio = 1.f;
+
 	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
 	TArray<FNibsT08SlotGroup> Groups;
 
@@ -826,6 +838,22 @@ struct FNibsT08ApplyOptions
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
 	int32 MaxSlots = 32;
 
+	/** 双区域模式：效果区单独一个槽、其余一个槽，不再按颜色拆槽 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	bool bDualZone = false;
+
+	/** 双区域模式下属于效果区的颜色（#RRGGBB 或 RRGGBB）；为空时取面数最多的颜色 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	TArray<FString> EffectZoneColors;
+
+	/** 双区域模式的两个槽名：[0]=效果区、[1]=非效果区 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	TArray<FString> DualZoneSlotNames;
+
+	/** 双区域模式的两个材质路径；为空时两个槽都沿用网格原本的材质 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	TArray<FString> DualZoneMaterialPaths;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
 	bool bWriteCsv = true;
 
@@ -868,6 +896,250 @@ struct FNibsT08ApplyResult
 
 	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
 	FString CsvPath;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString Message;
+};
+
+/** T-08.7 单个 LOD 的展开/烘焙结果 */
+USTRUCT(BlueprintType)
+struct FNibsT08BakeLODResult
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 LodIndex = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 TriangleCount = 0;
+
+	/** xatlas 切出的 UV 岛数量 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 ChartCount = 0;
+
+	/** 送去展开的顶点数（按位置去重后） */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 SoupVertexCount = 0;
+
+	/** 新 UV 三角形面积之和（0..1，衡量图集利用率） */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	float UVAreaCoverage = 0.f;
+
+	/** 烘焙进贴图的三角形数 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 BakedTriangles = 0;
+
+	/** 烘焙贴图里被填到的 texel 数 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 BakedTexels = 0;
+
+	/** 自检：新 UV 质心处的烘焙色与旧 UV 质心采样色一致的三角形数 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 ColorMatchTriangles = 0;
+
+	/** 自检参与比较的三角形数 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 ColorMatchTested = 0;
+
+	/** 顶点色渐变处理说明（全白 / 已烘入贴图） */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString VertexColorNote;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 SectionCountAfter = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	bool bCommitted = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString Warnings;
+};
+
+/** T-08.7 单个网格的展开/烘焙结果 */
+USTRUCT(BlueprintType)
+struct FNibsT08BakeMeshResult
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString AssetPath;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString AssetName;
+
+	/** 取色用的源贴图（原材质里的底色图） */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString PaletteTexture;
+
+	/** 生成的烘焙贴图 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString TexturePath;
+
+	/** 生成的父材质（2 个槽共用） */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString MaterialPath;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 TextureSize = 0;
+
+	/** 效果区面数 / 非效果区面数 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 EffectFaces = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 BaseFaces = 0;
+
+	/** 实际用来判定效果区的颜色（请求色里在网格上真实出现的） */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	TArray<FString> MatchedEffectColors;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	TArray<FString> SlotNames;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	TArray<FString> SlotMaterials;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	bool bModified = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	bool bSaved = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	TArray<FNibsT08BakeLODResult> Lods;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString Message;
+};
+
+/** T-08.7 参数 */
+USTRUCT(BlueprintType)
+struct FNibsT08BakeOptions
+{
+	GENERATED_BODY()
+
+	/** 允许改写的资产根；被处理的网格必须在这下面（只动副本，不动源目录） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	FString AllowedWriteRoot = TEXT("/Game/T08_Baked");
+
+	/** false = 只计算 UV 与覆盖率，不写 UV/贴图/材质，也不保存 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	bool bApply = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	bool bSaveAssets = true;
+
+	/** 烘焙贴图边长 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	int32 TextureSize = 1024;
+
+	/** UV 岛之间的间隔 texel（防止采样串色）；>4 时岛边缘更不易露缝 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	int32 Padding = 2;
+
+	/** xatlas 图表生长迭代次数；越高图表越完整、缝越少 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	int32 ChartMaxIterations = 1;
+
+	/** xatlas 图表生长代价上限；越高允许跨更多曲率合并，岛更少更大 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	float ChartMaxCost = 2.0f;
+
+	/** 法线偏差权重；越低越允许在曲面处继续生长，岛更少 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	float ChartNormalDeviationWeight = 2.0f;
+
+	/** 图表面积上限（UV 空间）；0 = 不限制 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	float ChartMaxArea = 0.0f;
+
+	/** 打包用暴力搜索，排列更紧、岛间距更均匀（网格不大时开销可接受） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	bool bBruteForcePack = false;
+
+	/** 图表按 4x4 对齐打包，减少采样跨越岛边界的概率 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	bool bBlockAlignPack = false;
+
+	/** 允许对「单纹素面」做纯色化：像素点 UV 的面在旧 UV 里只覆盖一个纹素，这类面按单色平铺可去除插值噪点；
+	 *  具体哪些面算单纹素面由 FaceFlatAreaThreshold 决定，不是无脑全平铺 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	bool bFlattenFaces = true;
+
+	/** 混合采样：仅当某个面在旧 UV 里覆盖的纹素面积不超过该阈值时，才把这个面按单色平铺；
+	 *  超过阈值（真正有贴图面积的面）改为逐纹素采样，保住原贴图的真实细节与渐变 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	float FaceFlatAreaThreshold = 1.5f;
+
+
+	/** 逐纹素采样时做 2x2 超采样：四样本接近则在线性空间平均（平滑真实渐变），相差大则取众数（不凭空造中间色） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	bool bSupersampleBake = true;
+
+	/** 烘焙倍率：按 N 倍分辨率光栅化后做 NxN 盒式降采样，模拟原贴图的 BC 压缩混色，
+	 *  让颜色边界产生真实的中间色（1=不模拟，2=推荐） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	int32 BakeSupersampleScale = 2;
+
+	/** 烘焙贴图是否生成 mip（远处缩小时由 mip 平均继续柔化像素感） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	bool bGenerateMips = true;
+
+	/** 色块边界定向平滑半径（texel，0=关闭）：只对颜色跳变处做扩边混合，
+	 *  把硬台阶变成有宽度的渐变，不影响大片同色区域 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	int32 BakeSmoothRadius = 3;
+
+	/** 判定为「颜色跳变」的通道差阈值；低于该值的相邻纹素视为同一色块，不参与平滑 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	int32 BakeSmoothEdgeDelta = 8;
+
+	/** true = 拆 2 个槽（效果区 + 其余），false = 保持原来的单个槽 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	bool bDualZone = true;
+
+	/** 属于效果区的颜色；为空时取面数最多的颜色 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	TArray<FString> EffectZoneColors;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	FString EffectSlotName = TEXT("T08_Zone_Effect");
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	FString BaseSlotName = TEXT("T08_Zone_Base");
+
+	/** 面颜色判定为「属于某个请求色」的通道容差（sRGB 8bit） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	int32 ColorTolerance = 12;
+
+	/** 报告目录；为空则为 Saved/NibsT08/BakeReports */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	FString OutputDirOverride;
+};
+
+/** T-08.7 批量结果 */
+USTRUCT(BlueprintType)
+struct FNibsT08BakeResult
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	TArray<FNibsT08BakeMeshResult> Meshes;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 MeshCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 AppliedCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 SkippedCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString OutputDir;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString JsonPath;
 
 	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
 	FString Message;

@@ -124,4 +124,16 @@ namespace NibsT08
 	int32 PaletteTextureScore(UTexture2D* Texture);
 
 	bool PickPalette(const FNibsT08AuditOptions& Options, const TArray<UTexture2D*>& Candidates, FPaletteSampler& OutSampler, FString& OutPaletteName);
+
+	// ------------------------------------------------------------------
+	// 切线回填
+	// ------------------------------------------------------------------
+
+	/**
+	 * 从原始 LOD 顶点按（位置, UV0）把切线回填到网格描述的顶点实例。
+	 * CommitMeshDescription 之后重建时描述里没有切线会按平面法线处理，
+	 * 同位置的顶点会被大量合并（实测 1084 -> 882），外观出现硬边。
+	 * 返回匹配比例（0..1）。必须在改 UV0 之前调用。
+	 */
+	float RestoreImportedTangents(class USkeletalMesh* Mesh, int32 LodIndex, FMeshDescription& MeshDescription);
 }
