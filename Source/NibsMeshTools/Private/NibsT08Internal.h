@@ -52,6 +52,9 @@ namespace NibsT08
 
 		/** 最近邻取色，UV 越界按 clamp 处理；返回值是源图显示空间（sRGB 8bit）颜色 */
 		FColor SampleUV(const FVector2f& UV) const;
+
+		/** 双线性取色（线性空间插值），模拟 GPU 采样原贴图的软边；返回线性颜色 */
+		FLinearColor SampleUVBilinear(const FVector2f& UV) const;
 	};
 
 	/** 在已量化颜色表里按通道容差找相同颜色，返回下标；找不到返回 INDEX_NONE */

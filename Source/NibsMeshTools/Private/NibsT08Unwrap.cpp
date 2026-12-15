@@ -650,6 +650,8 @@ namespace
 		const float TexelScaleX = static_cast<float>(Width);
 		const float TexelScaleY = static_cast<float>(Height);
 		const bool bSupersample = Options.bSupersampleBake;
+		const bool bCoverage = Options.bBakeCoverageSampling;
+		const int32 CoverageN = FMath::Clamp(Options.BakeCoverageSubsamples, 2, 8);
 		const float FlatAreaThreshold = FMath::Max(Options.FaceFlatAreaThreshold, 0.f);
 
 		// 取调色板的分辨率，用来把「旧 UV 面积」换算成纹素面积
@@ -686,7 +688,7 @@ namespace
 			// 混合模式：只有「旧 UV 里不到 2 个纹素」的面才按单色平铺，
 			// 真正有贴图面积的面继续逐纹素采样，保留原贴图细节，不再按面片切色。
 			const float OldArea = OldUVTexelArea(Data, Triangle, PaletteW, PaletteH);
-			const bool bFaceFlat = Options.bFlattenFaces && OldArea <= FlatAreaThreshold;
+			const bool bFaceFlat = !bCoverage && Options.bFlattenFaces && OldArea <= FlatAreaThreshold;
 
 			const bool bUseVertexColor = Data.bHasVertexColorGradient && Data.VertexColors.IsValidIndex(Base + 2);
 			const FLinearColor VC0 = bUseVertexColor ? Data.VertexColors[Base + 0] : FLinearColor::White;
@@ -746,6 +748,30 @@ namespace
 					if (bFaceFlat)
 					{
 						Result = FlatColor;
+					}
+					else if (bCoverage)
+					{
+						// 覆盖率加权采样：纹素内 N×N 网格，每个子样本回旧 UV 做双线性取色，
+						// 线性空间平均（不取众数），边界过渡由真实面积比例决定
+						FLinearColor LinearSum(0.f, 0.f, 0.f, 1.f);
+						for (int32 SY = 0; SY < CoverageN; ++SY)
+						{
+							for (int32 SX = 0; SX < CoverageN; ++SX)
+							{
+								const FVector2f SubOffset(
+									(static_cast<float>(SX) + 0.5f) / static_cast<float>(CoverageN) - 0.5f,
+									(static_cast<float>(SY) + 0.5f) / static_cast<float>(CoverageN) - 0.5f);
+								float S0 = 0.f;
+								float S1 = 0.f;
+								float S2 = 0.f;
+								BaryAt(P + SubOffset, S0, S1, S2);
+								const FVector2f SubOldUV = OldUV0 * S0 + OldUV1 * S1 + OldUV2 * S2;
+								LinearSum += Sampler.SampleUVBilinear(SubOldUV);
+							}
+						}
+						LinearSum /= static_cast<float>(CoverageN * CoverageN);
+						Result = LinearSum.ToFColor(true);
+						Result.A = 255;
 					}
 					else if (bSupersample)
 					{
@@ -1316,7 +1342,8 @@ namespace
 		int32 MatchedTriangles = 0;
 		int32 TestedTriangles = 0;
 		const int32 TextureSize = FMath::Max(Options.TextureSize, 64);
-		const int32 BakeScale = FMath::Clamp(Options.BakeSupersampleScale, 1, 4);
+		const bool bCoverageMode = Options.bBakeCoverageSampling;
+		const int32 BakeScale = bCoverageMode ? 1 : FMath::Clamp(Options.BakeSupersampleScale, 1, 4);
 		const int32 BakeSize = TextureSize * BakeScale;
 		const int32 BakePadding = FMath::Max(Options.Padding * BakeScale, BakeScale);
 

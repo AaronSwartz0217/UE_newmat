@@ -1081,6 +1081,15 @@ struct FNibsT08BakeOptions
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
 	int32 BakeSupersampleScale = 2;
 
+	/** 覆盖率加权采样：每个烘焙纹素取 N×N 子样本，在源贴图做双线性采样并全程线性空间平均，
+	 *  不做「取众数」门控、不按面质心平铺；边界过渡由真实覆盖比例产生（更接近原贴图抗锯齿边） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	bool bBakeCoverageSampling = false;
+
+	/** 覆盖率采样的每纹素子采样边长（N×N，默认 4 → 每纹素 16 次采样） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	int32 BakeCoverageSubsamples = 4;
+
 	/** 烘焙贴图是否生成 mip（远处缩小时由 mip 平均继续柔化像素感） */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
 	bool bGenerateMips = true;

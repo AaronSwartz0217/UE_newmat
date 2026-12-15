@@ -232,6 +232,38 @@ namespace NibsT08
 		}
 	}
 
+	FLinearColor FPaletteSampler::SampleUVBilinear(const FVector2f& UV) const
+	{
+		if (!IsValid())
+		{
+			return FLinearColor(1.f, 0.f, 1.f, 1.f);
+		}
+
+		const float FX = UV.X * static_cast<float>(Width) - 0.5f;
+		const float FY = UV.Y * static_cast<float>(Height) - 0.5f;
+		const int32 X0 = FMath::FloorToInt(FX);
+		const int32 Y0 = FMath::FloorToInt(FY);
+		const float TX = FX - static_cast<float>(X0);
+		const float TY = FY - static_cast<float>(Y0);
+
+		const auto Fetch = [this](int32 X, int32 Y)
+		{
+			X = FMath::Clamp(X, 0, Width - 1);
+			Y = FMath::Clamp(Y, 0, Height - 1);
+			return FLinearColor(SampleUV(FVector2f(
+				(static_cast<float>(X) + 0.5f) / static_cast<float>(Width),
+				(static_cast<float>(Y) + 0.5f) / static_cast<float>(Height))));
+		};
+
+		const FLinearColor C00 = Fetch(X0, Y0);
+		const FLinearColor C10 = Fetch(X0 + 1, Y0);
+		const FLinearColor C01 = Fetch(X0, Y0 + 1);
+		const FLinearColor C11 = Fetch(X0 + 1, Y0 + 1);
+		const FLinearColor Top = C00 + (C10 - C00) * TX;
+		const FLinearColor Bottom = C01 + (C11 - C01) * TX;
+		return Top + (Bottom - Top) * TY;
+	}
+
 	int32 FindExistingColor(const TArray<FColor>& Distinct, const FColor& Candidate, int32 Tolerance)
 	{
 		for (int32 Index = 0; Index < Distinct.Num(); ++Index)

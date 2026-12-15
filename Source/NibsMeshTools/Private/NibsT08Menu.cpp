@@ -7,6 +7,8 @@
 #include "Engine/SkeletalMesh.h"
 #include "Framework/Commands/UIAction.h"
 #include "IContentBrowserSingleton.h"
+#include "Framework/Docking/TabManager.h"
+#include "Widgets/Docking/SDockTab.h"
 #include "MeshDescription.h"
 #include "Misc/MessageDialog.h"
 #include "Modules/ModuleManager.h"
@@ -14,6 +16,7 @@
 #include "NibsT08Apply.h"
 #include "NibsT08ColorTable.h"
 #include "NibsT08Material.h"
+#include "NibsT08Panel.h"
 #include "NibsT08SlotLayout.h"
 #include "NibsT08Unwrap.h"
 #include "ToolMenus.h"
@@ -604,6 +607,13 @@ namespace
 
 		FToolMenuSection& Section = ToolsMenu->FindOrAddSection(TEXT("NibsTools"), FText::FromString(TEXT("NIBS")));
 
+		Section.AddMenuEntry(
+			TEXT("NibsT08OpenPanel"),
+			FText::FromString(TEXT("打开 T-08 便捷面板")),
+			FText::FromString(TEXT("打开可点击的参数面板：展开+烘焙、颜色边界预设、分材质阶段与报告入口")),
+			FSlateIcon(),
+			FUIAction(FExecuteAction::CreateStatic(&NibsT08Panel::OpenPanel)));
+
 		Section.AddSubMenu(
 			TEXT("NibsT08ColorSlotsMenu"),
 			FText::FromString(TEXT("NIBS T-08-A 按颜色分材质槽")),
@@ -629,6 +639,21 @@ namespace
 
 void NibsT08::RegisterMenus()
 {
+	{
+		FGlobalTabmanager::Get()->RegisterNomadTabSpawner(
+			NibsT08Panel::GetTabId(),
+			FOnSpawnTab::CreateLambda([](const FSpawnTabArgs&)
+			{
+				return SNew(SDockTab)
+					.TabRole(ETabRole::NomadTab)
+					[
+						SNew(SNibsT08Panel)
+					];
+			}))
+			.SetDisplayName(FText::FromString(TEXT("NIBS T-08 便捷面板")))
+			.SetMenuType(ETabSpawnerMenuType::Hidden);
+	}
+
 	if (UToolMenus* Menus = UToolMenus::Get())
 	{
 		MenuStartupHandle = UToolMenus::RegisterStartupCallback(
@@ -651,6 +676,7 @@ void NibsT08::UnregisterMenus()
 	{
 		Menus->UnregisterOwnerByName(NibsT08MenuOwner);
 	}
+	FGlobalTabmanager::Get()->UnregisterNomadTabSpawner(NibsT08Panel::GetTabId());
 }
 
 #endif // WITH_EDITOR
