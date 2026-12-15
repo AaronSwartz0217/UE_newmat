@@ -396,6 +396,26 @@ Section 的 `MaterialIndex` 决定用哪个材质槽，而它来自网格描述�
 - RatAssassin 自检 5798/5800，2 个三角形有色差，可接受。
 - 烘焙三角形数约为审计 CSV `TrianglesLOD0` 的 2 倍（网格描述按三角化统计），非异常。
 
+### 13.10 复刻原资产的压缩柔化（B+C，2026-12-15）
+
+现象：烘焙结果比原资产更硬、像素色块感明显。根因是原资产运行时贴图经过 BC 压缩（4×4 块内混色）与 mip 平均，而采样器读的是 `Texture->Source` 的 mip0 未压缩数据，等于把这两层柔化都跳过了。
+
+方案：
+
+1. **B 压缩模拟**：`BakeSupersampleScale=2`，按 2 倍分辨率光栅化后 2×2 盒式降采样，色块边界产生真实中间色；邻域色差 >96 时锁到众数色，避免跨 UV 岛混出脏色。
+2. **C 引擎侧柔化**：烘焙贴图改为 `MipGenSettings=TMGS_FromTextureGroup`、`NeverStream=false`、`TC_Default`、`Filter=Bilinear`。
+3. **混合采样**：仅旧 UV 覆盖面积 ≤1.5 纹素的面按单色平铺（这类面在源贴图里本来就是一个颜色），其余面逐纹素 + 2×2 超采样，四样本接近则线性平均、相差大取众数。
+
+实测：
+
+| 项目 | 纯按面量化 | B+C 柔化版 |
+|---|---|---|
+| WormMonster 贴图唯一色数 | 12 | 39 |
+| ChestMonster 贴图唯一色数 | — | 81 |
+| 颜色自检 | 2241/2250 | 10 只全部 100% |
+
+新增参数：`FaceFlatAreaThreshold`（默认 1.5 纹素）、`bSupersampleBake`（默认开）、`BakeSupersampleScale`（默认 2）、`bGenerateMips`（默认开）。
+
 ## 附录 A：关键 API 索引
 
 | 用途 | 位置 |
