@@ -432,6 +432,63 @@ Section 的 `MaterialIndex` 决定用哪个材质槽，而它来自网格描述�
 3. 需要完全等同原资产观感时走 A 路线（采样读 BC 压缩后的平台数据 + 自写 BC 解码）。
 4. 缝位仍需人工确认，腹部等视觉主导面不得切缝（见 13.1 / 13.2）。
 
+## 14. 环境、本地路径与复现入口
+
+### 14.1 环境
+
+| 项目 | 值 |
+|---|---|
+| 引擎 | UE 5.4.4 源码版，`D:/UE54/UnrealEngine-5.4.4-release` |
+| 工程 | `D:\nibs`（`Seamless.uproject` 为含 `Seamless` / `NibsMeshTools` 模块的真实工程） |
+| 构建目标 | `SeamlessEditor Win64 Development` |
+| 插件形态 | 工程内置编辑器模块 `NibsMeshTools`（Type=Editor），不使用独立插件形式 |
+
+### 14.2 代码位置（本地）
+
+| 内容 | 路径 |
+|---|---|
+| 参数定义 | `D:\nibs\Source\NibsMeshTools\Public\NibsT08Types.h`（`FNibsT08BakeOptions`） |
+| 展开 + 烘焙实现 | `D:\nibs\Source\NibsMeshTools\Private\NibsT08Unwrap.cpp`（`ComputeAtlas` / `BakeToPixels` / `BoxDownsample` / `ProcessMesh`） |
+| 调色板采样 | `D:\nibs\Source\NibsMeshTools\Private\NibsT08Internal.cpp`（`FPaletteSampler::SampleUV`，最近邻读 mip0 源数据） |
+| 菜单入口 | `D:\nibs\Source\NibsMeshTools\Private\NibsT08Menu.cpp`（`BuildColorSlotMenu` / `BuildBakeMenu`） |
+| 蓝图库入口 | `D:\nibs\Source\NibsMeshTools\Public\NibsT08Unwrap.h` |
+
+### 14.3 资产路径
+
+- 源资产（只读）：`/Game/RPGMonsterWave2PBR/Mesh/<怪物目录>/<怪物名>_SK`，磁盘 `D:\nibs\Content\RPGMonsterWave2PBR\Mesh`
+- 烘焙产物：`/Game/T08_Baked`，磁盘 `D:\nibs\Content\T08_Baked`
+- 每只怪物三件套：`<名>_SK_T08Baked`、`Textures/T_Baked_<名>_SK_T08Baked`、`Materials/M_T08_Baked_<名>_SK_T08Baked`
+- 元素材质：`D:\nibs\Content\T08_Baked\Materials\ELEMENT`
+- 对照版本：`T08_Baked_FlatA`、`T08_Baked_FlatB`、`T08_Baked_Soft`
+
+### 14.4 脚本与报告
+
+- 批量烘焙全部怪物：`D:\nibs\Saved\NibsT08\bake_all_monsters.py`
+- 柔化首轮验证：`D:\nibs\Saved\NibsT08\bake_soft.py`
+- 缝合边对比：`D:\nibs\Saved\NibsT08\bake_seamfix.py`
+- 结果与校验：`batch_bake_all.json`、`batch_verify.json`、`soft_bake.json`、`seamfix_bake.json`
+- 逐次烘焙报告：`D:\nibs\Saved\NibsT08\BakeReports\T08_Bake_*.json`
+- 元素材质清理备份：`D:\nibs\Saved\T08_ElementClean_20261214`（含 `manifest.json` 与 SHA256）
+
+### 14.5 复现命令
+
+```powershell
+# 编译
+& "D:\UE54\UnrealEngine-5.4.4-release\Engine\Build\BatchFiles\Build.bat" SeamlessEditor Win64 Development -Project="D:\nibs\Seamless.uproject" -WaitMutex -MaxParallelActions=8
+
+# 烘焙（执行前必须关闭编辑器）
+& "D:\UE54\UnrealEngine-5.4.4-release\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "D:\nibs\Seamless.uproject" -run=pythonscript -script="D:/nibs/Saved/NibsT08/bake_all_monsters.py" -unattended -nosplash -NullRHI -stdout -NoLogTimes
+```
+
+编辑器开着 Live Coding 时 UBT 会拒绝构建；编辑器持有关卡文件锁时关卡写入会失败。
+
+### 14.6 GitHub
+
+- 仓库：https://github.com/AaronSwartz0217/UE_newmat
+- 主文档：`docs/T-08-flat-color-array.md`
+- 代码快照与本地 `D:\nibs\Source\NibsMeshTools` 一致，按需提供打包或分支
+- 与飞书云文档《12141 T-08 像素材质矫正（12-14）》保持同步
+
 ## 附录 A：关键 API 索引
 
 | 用途 | 位置 |
