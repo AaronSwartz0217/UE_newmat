@@ -538,6 +538,60 @@ Section 的 `MaterialIndex` 决定用哪个材质槽，而它来自网格描述�
 
 待决策：选 A（接近原版、多两张贴图）还是 B/混合（零损失、放弃连续 UV）。决策前不再改动 `/Game/T08_Baked` 的现有产物。
 
+## 16. xxxx → xxxxbaked 重烘：法线保留与顶点色核查（2026-12-15 11:47）
+
+### 16.1 目标与核查结论
+
+目标：`/Game/NibsFFFFFFFFFFFFFFFFFFF/xxxx` 的 9 个骨骼网格重烘到 `/Game/NibsFFFFFFFFFFFFFFFFFFF/xxxxbaked`，只关注底色外观与「渐变」（法线 / 顶点色），不追求 Metallic / Roughness / Emissive 多通道。
+
+先取证再动手（`UNibsT08GeoAuditLibrary::AuditMesh` 只读审计）：
+
+| 核查项 | 源资产实测（9 个网格） | 结论 |
+|---|---|---|
+| 顶点色 | 网格描述顶点实例色全部为 (255,255,255)（如 6045/6045、24054/24054 均白），渲染顶点色缓冲为空 | **源资产没有顶点色，更没有顶点色渐变可烘** |
+| 法线 | 网格描述自带平滑法线：唯一法线 1035/6045、4484/24054 等；与面法线平均夹角 11.6°~21.5°，硬边角点仅 0.2%~23.4% | 观感渐变来自**平滑法线受光**，不是顶点色 |
+| 原材质 | `DefaultPBR_MAT` / `M_DefaultPBR` 只接 BaseColor + RAM + Emissive，无 VertexColor / Normal 节点 | 顶点色即使有也不会被原材质使用 |
+
+**上一版烘焙变平、像「顶点色/面片感」的根因**：`RestoreImportedTangents` 按位置键把 ImportedModel（`FSoftSkinVertex`）的法线回填进网格描述，但这批网格的网格描述顶点位置与 ImportedModel 对不上（最近距离平均 1.2~23.8 cm），匹配命中只有 20.4%~35.0%，其余角点被覆盖成**错位顶点**的法线。实测烘焙后渲染法线与面法线平均夹角明显恶化：ChestMonster 14.9°→33.9°、SK_FlameKnight 15.6°→19.7°、SK_BlueSlime 20.3°→26.9°、SK_SkeletonMage1 16.5°→23.9°。
+
+### 16.2 修复内容（`D://nibs//Source//NibsMeshTools`）
+
+1. `NibsT08Internal.cpp / RestoreImportedTangents`：**保留网格描述原有法线，不再覆盖**；仅当角点法线为零向量（缺失）时才从原始顶点按最近位置容错回填。日志改为「保留网格描述原法线 N/N（未覆盖）」或「仅回填空法线 f/t」。
+2. 法线自检修正：导入法线朝向与面绕序可能相反，用 `|dot(N, FaceNormal)|` 判硬边，并输出与面法线的平均夹角（越小越平滑）。
+3. `NibsT08Unwrap.cpp` 顶点色支持：`GatherCorners` 读取顶点实例色；`BakeToPixels` 在写纹素前按重心插值做线性调制（`ApplyVertexColor`）；源顶点色全白时自动跳过（fast path），结果不变。烘焙报告新增 `vertexColorNote` 字段。
+4. 新增只读几何审计 `NibsT08GeoAudit.h/.cpp`：`AuditMesh` / `AuditContentPath` / `CompareRenderNormals`，输出网格描述与渲染数据的法线、顶点色统计及逐点角度差。`NibsMeshTools.Build.cs` 增加 `SkeletalMeshDescription` 依赖。
+
+> 说明：「把平滑着色渐变烘进贴图」在 UE 里可行（Geometry Script `Bake Texture` / Mesh Paint `From Vertex`），但那是把受光结果固化成颜色，会随旋转/重打光双重受光；原资产本来没有顶点色，正确做法是**保留网格法线**让运行时重新受光，本方案采用后者。
+
+### 16.3 实测（9 个模型，全部 1024，均 2 槽 `T08_Zone_Effect` + `T08_Zone_Base`）
+
+| 模型 | 三角形 | UV 岛 | 覆盖率 | 颜色自检 | 网格描述法线角差(均/最大) | 渲染法线 5° 内 | 备注 |
+|---|---|---|---|---|---|---|---|
+| Beholder_SK | 2015 | 82 | 58.3% | 2015/2015 | 0.009° / 0.05° | 100.0% | — |
+| ChestMonster_SK | 1783 | 175 | 53.7% | 1783/1783 | 0.009° / 0.04° | 99.0% | — |
+| FlyingDemon_SK | 6410 | 217 | 49.7% | 6410/6410 | 0.009° / 0.05° | 99.8% | — |
+| SK_BlueSlime | 3320 | 122 | 56.6% | 3320/3320 | 0.000° / 0.00° | 100.0% | — |
+| SK_FlameKnight | 8018 | 403 | 44.1% | 7966/7967 | 0.000° / 0.03° | 97.8% | 134 个三角形在新 UV 空间退化，未烘进贴图 |
+| SK_LittleDemon | 6822 | 233 | 53.2% | 6808/6808 | 0.000° / 0.04° | 100.0% | 23 个三角形在新 UV 空间退化，未烘进贴图 |
+| SK_SkeletonMage1 | 5102 | 144 | 52.1% | 5098/5098 | 0.000° / 0.03° | 100.0% | — |
+| SK_StarFish | 4252 | 115 | 57.7% | 4252/4252 | 0.000° / 0.03° | 100.0% | — |
+| WormMonster_SK | 2250 | 127 | 64.5% | 2250/2250 | 0.009° / 0.04° | 100.0% | — |
+
+- 网格描述法线：9 个全部 `保留网格描述原法线 N/N（未覆盖）`，唯一法线数与源资产逐个相同；逐角点对比平均差 ≤0.009°（浮点误差级）。
+- 渲染法线：烘焙后每个 Section 拆分导致顶点数变多（如 Beholder 882→1393），按位置配对后 97.8%~100% 在 5° 内一致，平均差 ≤0.75°；ChestMonster / FlameKnight 的少量 >5° 角点来自硬边处同位置多法线取最近匹配的统计口径，不是法线丢失。
+- 顶点色：9 个模型报告均为「源顶点色全白，无顶点色渐变可烘」，贴图颜色与原逻辑一致（颜色自检仍 100%）。
+- 产物时间戳：`xxxxbaked` 下 9 个网格 + 9 张贴图 + 9 个材质全部为本次重烘（2026-12-15 11:47:42~11:47:51）。
+
+### 16.4 复现与脚本
+
+- 烘焙脚本：`D://nibs//Saved//NibsT08//bake_xxxx.py`（源 `/Game/NibsFFFFFFFFFFFFFFFFFFF/xxxx` → 目标 `.../xxxxbaked`）
+- 结果：`bake_xxxx.json`；逐次报告：`BakeReports/T08_Bake_<名>_<时间>.json`
+- 几何审计：`audit_xxxx_geo.py` → `audit_xxxx_geo.json`；法线对比：`compare_normals.py` → `compare_normals_xxxx.json`
+- 复现命令（执行前关闭编辑器，否则 Live Coding 占模块 DLL）：
+  - 编译：`Build.bat SeamlessEditor Win64 Development -Project="D://nibs//Seamless.uproject" -WaitMutex -MaxParallelActions=8`
+  - 烘焙：`UnrealEditor-Cmd.exe "D://nibs//Seamless.uproject" -run=pythonscript -script="D:/nibs/Saved/NibsT08/bake_xxxx.py" -unattended -nosplash -NullRHI -stdout -NoLogTimes`
+  - 审计：把 script 换成 `D:/nibs/Saved/NibsT08/audit_xxxx_geo.py` / `compare_normals.py`
+
 ## 附录 A：关键 API 索引
 
 | 用途 | 位置 |
@@ -548,3 +602,4 @@ Section 的 `MaterialIndex` 决定用哪个材质槽，而它来自网格描述�
 | Section 材质索引 | `Engine/Source/Runtime/Engine/Public/Rendering/SkeletalMeshLODModel.h`（`FSkelMeshSection::MaterialIndex`） |
 | UV 展开（xatlas） | `Engine/Plugins/Runtime/GeometryProcessing/Source/GeometryAlgorithms/Public/XAtlasWrapper.h`（`ComputeUVs`） |
 | 现有工具框架 | `D:/nibs/Content/Python/init_unreal.py`、`D:/nibs/Content/Python/NibsTools/` |
+| 骨骼网格法线/顶点色审计 | `D:/nibs/Source/NibsMeshTools/Public/NibsT08GeoAudit.h`（`AuditMesh` / `AuditContentPath` / `CompareRenderNormals`） |
