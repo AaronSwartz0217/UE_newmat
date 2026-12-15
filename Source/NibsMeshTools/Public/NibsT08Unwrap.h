@@ -37,6 +37,20 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "NIBS|T08", meta = (DisplayName = "T-08.7 全部展开 + 烘焙：内容目录"))
 	static bool BakeUVAndColorsForContentPath(const FString& RootPath, const FNibsT08BakeOptions& Options, FNibsT08BakeResult& OutResult);
 
+	/**
+	 * 划槽预览（只读）：按当前 EffectZoneColors / ColorTolerance 统计每个面的归属，
+	 * 返回换皮槽 / 本体槽面数、各请求色命中数与未命中颜色。不改任何资产。
+	 */
+	UFUNCTION(BlueprintCallable, Category = "NIBS|T08", meta = (DisplayName = "T-08.7 划槽预览（只读）"))
+	static bool PreviewSpecialZone(const FString& AssetPath, const FNibsT08BakeOptions& Options, FNibsT08EffectPreview& OutPreview);
+
+	/**
+	 * 读取网格自带材质引用的底色贴图，提取主要色块（#RRGGBB）及各自在旧 UV 上占的面数，
+	 * 供面板取色器点选。只读。
+	 */
+	UFUNCTION(BlueprintCallable, Category = "NIBS|T08", meta = (DisplayName = "T-08.7 读取网格色板"))
+	static bool CollectPaletteSwatches(const FString& AssetPath, int32 MaxSwatches, TArray<FString>& OutHexes, TArray<int32>& OutFaceCounts);
+
 	/** 报告目录（Saved/NibsT08/BakeReports） */
 	UFUNCTION(BlueprintPure, Category = "NIBS|T08", meta = (DisplayName = "T-08.7 报告目录"))
 	static FString GetBakeReportDir();

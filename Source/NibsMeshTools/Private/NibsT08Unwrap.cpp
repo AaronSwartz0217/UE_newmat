@@ -944,6 +944,8 @@ namespace
 		int32 EffectFaces = 0;
 		int32 BaseFaces = 0;
 		TArray<FString> MatchedHexes;
+		TArray<FString> RequestedHexes;
+		TArray<int32> RequestedFaceCounts;
 	};
 
 	void ClassifyEffectZone(
@@ -1043,6 +1045,8 @@ namespace
 
 		TArray<bool> Matched;
 		Matched.Init(false, RequestedColors.Num());
+		OutResult.RequestedHexes = RequestedHexes;
+		OutResult.RequestedFaceCounts.Init(0, RequestedColors.Num());
 		const int32 Tolerance = FMath::Clamp(Options.ColorTolerance, 0, 255);
 
 		for (const FPolygonID PolygonID : Mesh.Polygons().GetElementIDs())
@@ -1071,6 +1075,10 @@ namespace
 			{
 				OutResult.PolygonIsEffect[Value] = 1;
 				Matched[BestIndex] = true;
+				if (OutResult.RequestedFaceCounts.IsValidIndex(BestIndex))
+				{
+					++OutResult.RequestedFaceCounts[BestIndex];
+				}
 				++OutResult.EffectFaces;
 			}
 			else
@@ -1446,12 +1454,13 @@ namespace
 			VertexInstanceUVs.Set(FVertexInstanceID(Corners.InstanceValues[Corner]), 0, Corners.NewUVs[Corner]);
 		}
 
-		// 7) 槽位：效果区 / 其余
+		// 7) 槽位：本体槽 + 换皮槽（换皮槽位置由 SpecialSlotIndex 指定，默认第二个槽位）
 		const bool bDualZone = Options.bDualZone;
 		const int32 DesiredGroups = bDualZone ? 2 : 1;
-		const FString EffectSlotName = Options.EffectSlotName.IsEmpty() ? FString(TEXT("T08_Zone_Effect")) : Options.EffectSlotName;
-		const FString BaseSlotName = Options.BaseSlotName.IsEmpty() ? FString(TEXT("T08_Zone_Base")) : Options.BaseSlotName;
+		const FString SpecialSlotName = Options.EffectSlotName.IsEmpty() ? FString(TEXT("T08_Skin")) : Options.EffectSlotName;
+		const FString BodySlotName = Options.BaseSlotName.IsEmpty() ? FString(TEXT("T08_Body")) : Options.BaseSlotName;
 
+		// Groups[0] = 换皮面组（被选颜色的面），Groups[1] = 本体面组
 		TArray<FPolygonGroupID> Groups;
 		for (const FPolygonGroupID GroupID : MeshDescription->PolygonGroups().GetElementIDs())
 		{
@@ -1465,10 +1474,10 @@ namespace
 		TPolygonGroupAttributesRef<FName> SlotNames = Attributes.GetPolygonGroupMaterialSlotNames();
 		if (SlotNames.IsValid())
 		{
-			SlotNames.Set(Groups[0], FName(bDualZone ? *EffectSlotName : TEXT("T08_Baked")));
+			SlotNames.Set(Groups[0], FName(bDualZone ? *SpecialSlotName : TEXT("T08_Baked")));
 			if (bDualZone && Groups.Num() > 1)
 			{
-				SlotNames.Set(Groups[1], FName(*BaseSlotName));
+				SlotNames.Set(Groups[1], FName(*BodySlotName));
 			}
 		}
 
@@ -1485,14 +1494,26 @@ namespace
 			MeshDescription->DeletePolygonGroup(Groups[Index]);
 		}
 
-		// 8) 材质槽
+		// 8) 材质槽：默认槽 0 = 本体，槽 1 = 换皮；SpecialSlotIndex=0 时对调
 		TArray<FSkeletalMaterial> NewMaterials;
-		NewMaterials.Emplace(BakedMaterial, FName(*EffectSlotName), FName(*EffectSlotName));
-		OutResult.SlotNames.Add(EffectSlotName);
-		if (bDualZone)
+		if (!bDualZone)
 		{
-			NewMaterials.Emplace(BakedMaterial, FName(*BaseSlotName), FName(*BaseSlotName));
-			OutResult.SlotNames.Add(BaseSlotName);
+			NewMaterials.Emplace(BakedMaterial, FName(TEXT("T08_Baked")), FName(TEXT("T08_Baked")));
+			OutResult.SlotNames.Add(TEXT("T08_Baked"));
+		}
+		else if (Options.SpecialSlotIndex == 0)
+		{
+			NewMaterials.Emplace(BakedMaterial, FName(*SpecialSlotName), FName(*SpecialSlotName));
+			OutResult.SlotNames.Add(SpecialSlotName);
+			NewMaterials.Emplace(BakedMaterial, FName(*BodySlotName), FName(*BodySlotName));
+			OutResult.SlotNames.Add(BodySlotName);
+		}
+		else
+		{
+			NewMaterials.Emplace(BakedMaterial, FName(*BodySlotName), FName(*BodySlotName));
+			OutResult.SlotNames.Add(BodySlotName);
+			NewMaterials.Emplace(BakedMaterial, FName(*SpecialSlotName), FName(*SpecialSlotName));
+			OutResult.SlotNames.Add(SpecialSlotName);
 		}
 		for (const FSkeletalMaterial& Material : NewMaterials)
 		{
@@ -1548,6 +1569,43 @@ namespace
 		{
 			OutFail = FString::Join(FatalWarnings, TEXT("; "));
 			return false;
+		}
+
+		// 9.1) 槽位自检：重建后的渲染 Section 三角数按材质槽汇总，必须与划槽结果一致
+		// （网格描述直接编辑后，Section 的材质下标由 ImportedMaterialSlotName 重新匹配；
+		//   若槽名/顺序错位，Section 会挂到相反的材质槽，这里兜底报出来）
+		if (bDualZone && NewMaterials.Num() == 2 && OutResult.SlotNames.Num() == 2)
+		{
+			int32 TriBySlot[2] = { 0, 0 };
+			for (const FSkelMeshRenderSection& Section : LODData.RenderSections)
+			{
+				TriBySlot[FMath::Clamp<int32>(Section.MaterialIndex, 0, 1)] += static_cast<int32>(Section.NumTriangles);
+			}
+			int32 ExpectedEffectTris = 0;
+			int32 ExpectedBaseTris = 0;
+			for (const FPolygonID PolygonID : MeshDescription->Polygons().GetElementIDs())
+			{
+				const int32 TriCount = MeshDescription->GetPolygonTriangles(PolygonID).Num();
+				const int32 Value = PolygonID.GetValue();
+				const bool bEffect = EffectZone.PolygonIsEffect.IsValidIndex(Value) && EffectZone.PolygonIsEffect[Value] != 0;
+				if (bEffect)
+				{
+					ExpectedEffectTris += TriCount;
+				}
+				else
+				{
+					ExpectedBaseTris += TriCount;
+				}
+			}
+			const int32 SpecialSlot = FMath::Clamp(Options.SpecialSlotIndex, 0, 1);
+			const int32 BodySlot = 1 - SpecialSlot;
+			if (TriBySlot[SpecialSlot] != ExpectedEffectTris || TriBySlot[BodySlot] != ExpectedBaseTris)
+			{
+				Warnings.Add(FString::Printf(
+					TEXT("槽位自检不符：%s(槽%d) %d 三角形 / 期望 %d，%s(槽%d) %d 三角形 / 期望 %d"),
+					*OutResult.SlotNames[SpecialSlot], SpecialSlot, TriBySlot[SpecialSlot], ExpectedEffectTris,
+					*OutResult.SlotNames[BodySlot], BodySlot, TriBySlot[BodySlot], ExpectedBaseTris));
+			}
 		}
 
 		// 10) 保存
@@ -1728,4 +1786,227 @@ bool UNibsT08UnwrapLibrary::BakeUVAndColorsForContentPath(const FString& RootPat
 	AssetPaths.Sort();
 	RunBatch(AssetPaths, FPaths::GetCleanFilename(RootPath), Options, OutResult);
 	return OutResult.MeshCount > 0;
+}
+
+// ----------------------------------------------------------------------
+// 划槽预览 / 色板读取（只读，供面板取色器使用）
+// ----------------------------------------------------------------------
+
+namespace
+{
+	bool LoadMeshSamplerForPreview(
+		USkeletalMesh* Mesh,
+		FPaletteSampler& OutSampler,
+		FString& OutPaletteName,
+		int32& OutLOD,
+		FMeshDescription*& OutDescription,
+		FString& OutFail)
+	{
+		TArray<UMaterialInterface*> SlotMaterials;
+		TArray<FName> SlotNameList;
+		for (const FSkeletalMaterial& Material : Mesh->GetMaterials())
+		{
+			SlotMaterials.Add(Material.MaterialInterface.Get());
+			SlotNameList.Add(Material.MaterialSlotName);
+		}
+		FSlotInfo SlotInfo;
+		CollectSlotInfo(SlotMaterials, SlotNameList, SlotInfo);
+		if (!PickPalette(FNibsT08AuditOptions(), SlotInfo.Textures, OutSampler, OutPaletteName))
+		{
+			OutFail = TEXT("网格自带材质里没有可读的底色贴图（调色板/BaseColor）");
+			return false;
+		}
+		OutLOD = INDEX_NONE;
+		for (int32 LODIndex = 0; LODIndex < Mesh->GetLODNum(); ++LODIndex)
+		{
+			if (Mesh->GetMeshDescription(LODIndex))
+			{
+				OutLOD = LODIndex;
+				break;
+			}
+		}
+		if (OutLOD == INDEX_NONE)
+		{
+			OutSampler.Shutdown();
+			OutFail = TEXT("网格没有可编辑的网格描述");
+			return false;
+		}
+		OutDescription = Mesh->GetMeshDescription(OutLOD);
+		if (!OutDescription)
+		{
+			OutSampler.Shutdown();
+			OutFail = TEXT("取不到网格描述");
+			return false;
+		}
+		return true;
+	}
+}
+
+bool UNibsT08UnwrapLibrary::PreviewSpecialZone(const FString& AssetPath, const FNibsT08BakeOptions& Options, FNibsT08EffectPreview& OutPreview)
+{
+	OutPreview = FNibsT08EffectPreview();
+	USkeletalMesh* Mesh = Cast<USkeletalMesh>(LoadObject<UObject>(nullptr, *AssetPath));
+	if (!Mesh)
+	{
+		OutPreview.Message = TEXT("只支持 SkeletalMesh");
+		return false;
+	}
+
+	FPaletteSampler Sampler;
+	FString PaletteName;
+	int32 WorkLOD = INDEX_NONE;
+	FMeshDescription* MeshDescription = nullptr;
+	FString Fail;
+	if (!LoadMeshSamplerForPreview(Mesh, Sampler, PaletteName, WorkLOD, MeshDescription, Fail))
+	{
+		OutPreview.Message = Fail;
+		return false;
+	}
+	OutPreview.PaletteTexture = PaletteName;
+
+	FCornerData Corners;
+	if (!GatherCorners(*MeshDescription, Corners, Fail))
+	{
+		Sampler.Shutdown();
+		OutPreview.Message = Fail;
+		return false;
+	}
+
+	FEffectZoneResult Zone;
+	ClassifyEffectZone(*MeshDescription, Corners, Sampler, Options, Zone);
+	Sampler.Shutdown();
+
+	OutPreview.EffectFaces = Zone.EffectFaces;
+	OutPreview.BaseFaces = Zone.BaseFaces;
+	OutPreview.TotalFaces = Zone.EffectFaces + Zone.BaseFaces;
+	FString CountText;
+	for (int32 Index = 0; Index < Zone.RequestedHexes.Num(); ++Index)
+	{
+		const int32 Count = Zone.RequestedFaceCounts.IsValidIndex(Index) ? Zone.RequestedFaceCounts[Index] : 0;
+		if (Count > 0)
+		{
+			OutPreview.MatchedColors.Add(Zone.RequestedHexes[Index]);
+			OutPreview.MatchedColorFaces.Add(Count);
+			CountText += FString::Printf(TEXT("%s=%d 面 "), *Zone.RequestedHexes[Index], Count);
+		}
+		else
+		{
+			OutPreview.MissingColors.Add(Zone.RequestedHexes[Index]);
+		}
+	}
+	OutPreview.bValid = true;
+	OutPreview.Message = FString::Printf(
+		TEXT("%s：换皮槽 %d 面 / 本体槽 %d 面（共 %d 面）"),
+		*FPaths::GetBaseFilename(AssetPath), OutPreview.EffectFaces, OutPreview.BaseFaces, OutPreview.TotalFaces);
+	if (!CountText.IsEmpty())
+	{
+		OutPreview.Message += TEXT("；") + CountText;
+	}
+	if (OutPreview.MissingColors.Num() > 0)
+	{
+		OutPreview.Message += FString::Printf(TEXT("；未命中色：%s"), *FString::Join(OutPreview.MissingColors, TEXT(", ")));
+	}
+	return true;
+}
+
+bool UNibsT08UnwrapLibrary::CollectPaletteSwatches(const FString& AssetPath, int32 MaxSwatches, TArray<FString>& OutHexes, TArray<int32>& OutFaceCounts)
+{
+	OutHexes.Reset();
+	OutFaceCounts.Reset();
+	USkeletalMesh* Mesh = Cast<USkeletalMesh>(LoadObject<UObject>(nullptr, *AssetPath));
+	if (!Mesh)
+	{
+		return false;
+	}
+
+	FPaletteSampler Sampler;
+	FString PaletteName;
+	int32 WorkLOD = INDEX_NONE;
+	FMeshDescription* MeshDescription = nullptr;
+	FString Fail;
+	if (!LoadMeshSamplerForPreview(Mesh, Sampler, PaletteName, WorkLOD, MeshDescription, Fail))
+	{
+		UE_LOG(LogNibsT08Unwrap, Warning, TEXT("[NibsT08] 读取色板失败 %s：%s"), *AssetPath, *Fail);
+		return false;
+	}
+
+	// 在底色贴图上均匀采样，归并出主要色块
+	TArray<FColor> Distinct;
+	TArray<int32> SampleCounts;
+	const int32 Grid = 96;
+	for (int32 Y = 0; Y < Grid; ++Y)
+	{
+		for (int32 X = 0; X < Grid; ++X)
+		{
+			const FVector2f UV((X + 0.5f) / Grid, (Y + 0.5f) / Grid);
+			const FColor Sample = Sampler.SampleUV(UV);
+			int32 Index = FindExistingColor(Distinct, Sample, 4);
+			if (Index == INDEX_NONE)
+			{
+				Index = Distinct.Add(Sample);
+				SampleCounts.Add(1);
+			}
+			else
+			{
+				++SampleCounts[Index];
+			}
+		}
+	}
+
+	// 每个色块在旧 UV 上占多少面（决策参考：要换掉的主色通常面数最多）
+	TArray<int32> FaceCounts;
+	FaceCounts.Init(0, Distinct.Num());
+	FCornerData Corners;
+	if (GatherCorners(*MeshDescription, Corners, Fail))
+	{
+		for (int32 Tri = 0; Tri < Corners.TriangleCount; ++Tri)
+		{
+			const int32 Base = Tri * 3;
+			if (!Corners.OldUVs.IsValidIndex(Base + 2))
+			{
+				continue;
+			}
+			const FVector2f Center = (Corners.OldUVs[Base + 0] + Corners.OldUVs[Base + 1] + Corners.OldUVs[Base + 2]) / 3.f;
+			const FColor Sample = Sampler.SampleUV(Center);
+			int32 Best = INDEX_NONE;
+			int32 BestDelta = MAX_int32;
+			for (int32 Index = 0; Index < Distinct.Num(); ++Index)
+			{
+				const int32 Delta = MaxChannelDelta(Distinct[Index], Sample);
+				if (Delta < BestDelta)
+				{
+					BestDelta = Delta;
+					Best = Index;
+				}
+			}
+			if (Best != INDEX_NONE)
+			{
+				++FaceCounts[Best];
+			}
+		}
+	}
+	Sampler.Shutdown();
+
+	TArray<int32> Order;
+	Order.Reserve(Distinct.Num());
+	for (int32 Index = 0; Index < Distinct.Num(); ++Index)
+	{
+		Order.Add(Index);
+	}
+	Order.Sort([&FaceCounts, &SampleCounts](int32 A, int32 B)
+	{
+		if (FaceCounts[A] != FaceCounts[B])
+		{
+			return FaceCounts[A] > FaceCounts[B];
+		}
+		return SampleCounts[A] > SampleCounts[B];
+	});
+	const int32 Limit = FMath::Clamp(MaxSwatches <= 0 ? 32 : MaxSwatches, 1, 64);
+	for (int32 Index = 0; Index < Order.Num() && OutHexes.Num() < Limit; ++Index)
+	{
+		const int32 Pick = Order[Index];
+		OutHexes.Add(ColorToHex(Distinct[Pick]));
+		OutFaceCounts.Add(FaceCounts[Pick]);
+	}
+	return OutHexes.Num() > 0;
 }

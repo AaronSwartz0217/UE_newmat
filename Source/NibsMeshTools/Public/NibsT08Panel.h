@@ -8,6 +8,7 @@
 #include "Widgets/SCompoundWidget.h"
 
 class STextBlock;
+class SWrapBox;
 
 /**
  * NIBS T-08 便捷面板（可停靠标签页）。
@@ -25,12 +26,28 @@ public:
 private:
 	FNibsT08BakeOptions Options;
 	TSharedPtr<STextBlock> StatusBlock;
+	TSharedPtr<STextBlock> EffectSummaryBlock;
+	TSharedPtr<SWrapBox> PaletteBox;
+	TArray<FString> PaletteHexes;
+	TArray<int32> PaletteFaceCounts;
 
 	void SetStatus(const FString& Message);
 	void ApplyPreset(int32 PresetIndex);
 	void RunBake(bool bSelection);
 	void RunQuickStep(int32 StepIndex);
 	bool GetCurrentContentFolder(FString& OutFolder) const;
+
+	/** 读取内容浏览器选中的骨骼网格自带材质的底色贴图色块，供点选换皮色 */
+	void ReadPaletteFromSelection();
+	void RebuildPaletteUI();
+	void ToggleEffectColor(const FString& Hex);
+	void ClearEffectColors();
+	/** 对当前选中的骨骼网格做只读划槽预览，更新统计文本 */
+	void PreviewCurrentSelection(bool bQuietIfNothingSelected);
+	FText GetEffectColorsText() const;
+	TSharedRef<SWidget> MakeSwatchButton(const FString& Hex, int32 FaceCount);
+
+	bool GetFirstSelectedSkeletalMeshPath(FString& OutPath) const;
 
 	TSharedRef<SWidget> MakeIntRow(const FString& Label, int32 FNibsT08BakeOptions::* Member, int32 Min, int32 Max);
 	TSharedRef<SWidget> MakeFloatRow(const FString& Label, float FNibsT08BakeOptions::* Member, float Min, float Max);

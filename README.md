@@ -134,10 +134,19 @@ JSON 字段名是 lowerCamelCase（`assetPath`、`colors`、`overrides`、`bExcl
 ### T-08.8 覆盖率采样 + 便捷面板（2026-12-15）
 
 - 覆盖率加权采样：`bBakeCoverageSampling` / `BakeCoverageSubsamples`（默认 4×4，双线性 + 线性空间平均，关闭众数门与按面平铺）；ChestMonster 对照输出 `/Game/NibsFFFFFFFFFFFFFFFFFFF/1359`（s0/s1/s2）。
-- 便捷面板：`Public/NibsT08Panel.h` + `Private/NibsT08Panel.cpp`，`Tools > NIBS > 打开 T-08 便捷面板`；含展开烘焙按钮、5 个边界预设、采样/UV 参数、分材质阶段按钮、报告入口与状态栏。
+- 便捷面板：`Public/NibsT08Panel.h` + `Private/NibsT08Panel.cpp`，`Tools > NIBS > 打开 T-08 便捷面板`；分区为 ① 展开烘焙、② 换皮槽（槽位 0/1、容差、读取色板色块、预览划槽、清空换皮色）、③ 颜色边界 6 预设（含「最终（换皮）」）、④ 采样/UV 参数（`T08_Body` + `T08_Skin`）、⑤ 分材质阶段、⑥ 报告入口与状态栏。
+
+### T-08.9 1518最终 双槽换皮 + 目录规范化 + custom 材质统一（2026-12-15 晚）
+
+- **1518最终**（`/Game/AIAsset/Char/<怪物名>/{mesh,material,texture}`，9 只怪物各 3 个资产）：源 xxxx 按位置独立复制烘焙；固定双槽 `T08_Body`（本体）+ `T08_Skin`（换皮），换皮槽位可设 0/1；换皮色从网格自带材质贴图的色板点击选择，容差 8；最终参数 1024 + 覆盖率 4×4 双线性 + d3/r2；新增只读 `PreviewSpecialZone` / `CollectPaletteSwatches` 接口与 Section 槽位自检。
+- 烘焙结果：9 只全部 2 槽，换皮面/本体面从 860/3392 到 3904/2506 不等；覆盖率 44.1%~64.5%；退化三角（覆盖率采样下）FlameKnight 429 / LittleDemon 207 / SkeletonMage1 18 / FlyingDemon 8。
+- **custom 材质统一**：`/Game/A_MaterialShader/ELEMENT`（20 个 `M_*`）+ `/Game/A_MaterialShader/UV`（`MF_T08_DualAxisProjection` / `MF_T08_Planar1Tap`）为唯一正式目录；`relink_amat.py` 把 21 处材质函数调用与场景 9 处 override 切到新目录，复检 22/22 可加载、0 旧依赖。
+- **目录规范化**：场景 18 个 actor 指向新路径（9 个带元素覆盖、9 个无覆盖）；旧 `Char/1`、`Char/1518最终` 及重定向器已清除；SVN r666「怪物更新」提交 9 个怪物目录（27 个 uasset）。场景 `Untitled.umap` 所在 `Content/LDS--Nibs...` 目录未纳管。
+- 复现脚本（`Scripts/`）：`preview_1518.py`、`bake_1518.py`、`verify_1518.py`、`recheck_1518.py`、`verify_slot_mapping_1518.py`、`update_umap_1518.py`、`inspect_amat.py`、`relink_amat.py`、`verify_unify.py`、`split_char_by_monster.py`、`final_verify_split.py`。
 
 ### 后续
 
 - T-08.8 多通道烘焙：Metallic / Roughness / Emissive（源材质 `DefaultPBR_MAT` 四通道，目前烘焙材质只接 BaseColor）
 - 批次回退 / 面板与报告（内置回退入口）
 - yyyy 分材质版本的颜色合并选项（如需把 120 槽收敛到更少的材质种类）
+- `SK_LittleDemon` 290 面金属色在 `M_Huo_01` 下显示为火材质，如需保留金属表现需加第三槽或排除金属色面

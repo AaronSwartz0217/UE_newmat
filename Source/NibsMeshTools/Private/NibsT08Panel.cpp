@@ -12,9 +12,11 @@
 #include "NibsT08Apply.h"
 #include "NibsT08Audit.h"
 #include "NibsT08ColorTable.h"
+#include "NibsT08Internal.h"
 #include "NibsT08Material.h"
 #include "NibsT08Unwrap.h"
 #include "Styling/CoreStyle.h"
+#include "Styling/SlateColor.h"
 #include "Widgets/Layout/SWrapBox.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SCheckBox.h"
@@ -111,9 +113,172 @@ void SNibsT08Panel::ApplyPreset(int32 PresetIndex)
 		Options.BakeSmoothRadius = 2;
 		SetStatus(TEXT("已应用预设：覆盖率采样 s2（4×4 双线性 + delta 3 / radius 2，略柔）"));
 		break;
+	case 5: // 最终（换皮）
+		Options.bBakeCoverageSampling = true;
+		Options.BakeCoverageSubsamples = 4;
+		Options.BakeSmoothEdgeDelta = 3;
+		Options.BakeSmoothRadius = 2;
+		Options.bDualZone = true;
+		Options.SpecialSlotIndex = 1;
+		Options.ColorTolerance = 8;
+		SetStatus(TEXT("已应用预设：最终（覆盖率采样 4×4 + delta 3 / radius 2、容差 8；槽 0 本体 / 槽 1 换皮）"));
+		break;
 	default:
 		break;
 	}
+}
+
+bool SNibsT08Panel::GetFirstSelectedSkeletalMeshPath(FString& OutPath) const
+{
+	FContentBrowserModule& ContentBrowserModule = FModuleManager::LoadModuleChecked<FContentBrowserModule>(TEXT("ContentBrowser"));
+	TArray<FAssetData> SelectedAssets;
+	ContentBrowserModule.Get().GetSelectedAssets(SelectedAssets);
+	for (const FAssetData& AssetData : SelectedAssets)
+	{
+		if (Cast<USkeletalMesh>(AssetData.GetAsset()))
+		{
+			OutPath = AssetData.GetObjectPathString();
+			return true;
+		}
+	}
+	return false;
+}
+
+TSharedRef<SWidget> SNibsT08Panel::MakeSwatchButton(const FString& Hex, int32 FaceCount)
+{
+	const FLinearColor Color = NibsT08::HexToLinearColor(Hex);
+	const float Luma = 0.2126f * Color.R + 0.7152f * Color.G + 0.0722f * Color.B;
+	const FLinearColor TextColor = Luma > 0.32f ? FLinearColor(0.02f, 0.02f, 0.02f, 1.f) : FLinearColor(0.95f, 0.95f, 0.95f, 1.f);
+	const bool bSelected = Options.EffectZoneColors.Contains(Hex);
+	const FString Label = FString::Printf(TEXT("%s%s · %d"), bSelected ? TEXT("[已选] ") : TEXT(""), *Hex, FaceCount);
+	return SNew(SButton)
+		.ButtonStyle(FCoreStyle::Get(), "NoBorder")
+		.ToolTipText(FText::FromString(FString::Printf(TEXT("%s：旧 UV 上占 %d 面；点击加入 / 移出换皮色"), *Hex, FaceCount)))
+		.OnClicked_Lambda([this, Hex]()
+		{
+			ToggleEffectColor(Hex);
+			return FReply::Handled();
+		})
+		[
+			SNew(SBorder)
+			.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+			.BorderBackgroundColor(FSlateColor(Color))
+			.Padding(FMargin(8.f, 4.f))
+			[
+				SNew(STextBlock)
+				.Text(FText::FromString(Label))
+				.ColorAndOpacity(FSlateColor(TextColor))
+			]
+		];
+}
+
+void SNibsT08Panel::RebuildPaletteUI()
+{
+	if (!PaletteBox.IsValid())
+	{
+		return;
+	}
+	PaletteBox->ClearChildren();
+	for (int32 Index = 0; Index < PaletteHexes.Num(); ++Index)
+	{
+		PaletteBox->AddSlot()
+		.Padding(0, 0, 4, 4)
+		[
+			MakeSwatchButton(PaletteHexes[Index], PaletteFaceCounts.IsValidIndex(Index) ? PaletteFaceCounts[Index] : 0)
+		];
+	}
+}
+
+FText SNibsT08Panel::GetEffectColorsText() const
+{
+	if (Options.EffectZoneColors.Num() == 0)
+	{
+		return FText::FromString(TEXT("（空 → 自动取面数最多的颜色）"));
+	}
+	return FText::FromString(FString::Join(Options.EffectZoneColors, TEXT(", ")));
+}
+
+void SNibsT08Panel::PreviewCurrentSelection(bool bQuietIfNothingSelected)
+{
+	FString Path;
+	if (!GetFirstSelectedSkeletalMeshPath(Path))
+	{
+		if (EffectSummaryBlock.IsValid())
+		{
+			EffectSummaryBlock->SetText(FText::FromString(TEXT("换皮色：") + GetEffectColorsText().ToString() + TEXT("\n（内容浏览器没有选中骨骼网格，无法预览）")));
+		}
+		if (!bQuietIfNothingSelected)
+		{
+			SetStatus(TEXT("先在内容浏览器选中一个骨骼网格"));
+		}
+		return;
+	}
+
+	FNibsT08EffectPreview Preview;
+	FString Summary = TEXT("换皮色：") + GetEffectColorsText().ToString();
+	if (UNibsT08UnwrapLibrary::PreviewSpecialZone(Path, Options, Preview))
+	{
+		Summary += TEXT("\n") + Preview.Message;
+	}
+	else
+	{
+		Summary += TEXT("\n预览失败：") + Preview.Message;
+	}
+	if (EffectSummaryBlock.IsValid())
+	{
+		EffectSummaryBlock->SetText(FText::FromString(Summary));
+	}
+}
+
+void SNibsT08Panel::ToggleEffectColor(const FString& Hex)
+{
+	FString Normalized = NibsT08::NormalizeHex(Hex);
+	if (Normalized.IsEmpty())
+	{
+		return;
+	}
+	Normalized.ToUpperInline();
+	if (Options.EffectZoneColors.Contains(Normalized))
+	{
+		Options.EffectZoneColors.Remove(Normalized);
+	}
+	else
+	{
+		Options.EffectZoneColors.Add(Normalized);
+	}
+	RebuildPaletteUI();
+	PreviewCurrentSelection(true);
+	SetStatus(FString::Printf(TEXT("换皮色：%s"), *GetEffectColorsText().ToString()));
+}
+
+void SNibsT08Panel::ClearEffectColors()
+{
+	Options.EffectZoneColors.Reset();
+	RebuildPaletteUI();
+	PreviewCurrentSelection(true);
+	SetStatus(TEXT("已清空换皮色：将自动取面数最多的颜色作为换皮色（换主色）"));
+}
+
+void SNibsT08Panel::ReadPaletteFromSelection()
+{
+	FString Path;
+	if (!GetFirstSelectedSkeletalMeshPath(Path))
+	{
+		SetStatus(TEXT("先在内容浏览器选中一个骨骼网格（网格自带材质需引用了底色贴图）"));
+		return;
+	}
+	PaletteHexes.Reset();
+	PaletteFaceCounts.Reset();
+	if (!UNibsT08UnwrapLibrary::CollectPaletteSwatches(Path, 32, PaletteHexes, PaletteFaceCounts))
+	{
+		RebuildPaletteUI();
+		SetStatus(FString::Printf(TEXT("%s：读取色板失败（网格自带材质里没有可读的底色贴图）"), *FPaths::GetBaseFilename(Path)));
+		return;
+	}
+	RebuildPaletteUI();
+	PreviewCurrentSelection(true);
+	SetStatus(FString::Printf(TEXT("已读取 %s 的色板：%d 个色块；点击色块加入/移出换皮色，再点「预览划槽」或直接烘焙"),
+		*FPaths::GetBaseFilename(Path), PaletteHexes.Num()));
 }
 
 void SNibsT08Panel::RunBake(bool bSelection)
@@ -340,13 +505,13 @@ TSharedRef<SWidget> SNibsT08Panel::MakeActionButton(const FString& Label, const 
 
 void SNibsT08Panel::Construct(const FArguments& InArgs)
 {
-	// 默认参数：与 xxxxbaked 当前线上一致
+	// 默认参数：1518最终 投递参数（覆盖率采样 4×4 + delta 3 / radius 2，换皮色容差 8）
 	Options.AllowedWriteRoot = TEXT("/Game/NibsFFFFFFFFFFFFFFFFFFF");
 	Options.bApply = true;
 	Options.bSaveAssets = true;
 	Options.TextureSize = 1024;
 	Options.Padding = 6;
-	Options.ColorTolerance = 20;
+	Options.ColorTolerance = 8;
 	Options.ChartMaxIterations = 4;
 	Options.ChartMaxCost = 4.0f;
 	Options.ChartNormalDeviationWeight = 2.0f;
@@ -359,9 +524,10 @@ void SNibsT08Panel::Construct(const FArguments& InArgs)
 	Options.BakeSupersampleScale = 2;
 	Options.bGenerateMips = true;
 	Options.bDualZone = true;
-	Options.BakeSmoothRadius = 3;
-	Options.BakeSmoothEdgeDelta = 8;
-	Options.bBakeCoverageSampling = false;
+	Options.SpecialSlotIndex = 1;
+	Options.BakeSmoothRadius = 2;
+	Options.BakeSmoothEdgeDelta = 3;
+	Options.bBakeCoverageSampling = true;
 	Options.BakeCoverageSubsamples = 4;
 
 	ChildSlot
@@ -399,10 +565,53 @@ void SNibsT08Panel::Construct(const FArguments& InArgs)
 					]
 				]
 
+				// 换皮槽取色
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 6, 0, 6)
+				[
+					MakeSectionTitle(TEXT("② 换皮槽（默认槽 0 本体 / 槽 1 换皮，可改）· 点色块选换皮色"))
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 3)
+				[
+					MakeIntRow(TEXT("换皮槽位（0/1）"), &FNibsT08BakeOptions::SpecialSlotIndex, 0, 1)
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 3)
+				[
+					MakeIntRow(TEXT("容差（0-64）"), &FNibsT08BakeOptions::ColorTolerance, 0, 64)
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 8, 0)
+					[
+						MakeActionButton(TEXT("读取选中网格色板"), TEXT("读取选中骨骼网格自带材质引用的底色贴图，列出主要色块及各自占的面数；点击色块加入/移出换皮色"),
+							[this]() { ReadPaletteFromSelection(); })
+					]
+					+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 8, 0)
+					[
+						MakeActionButton(TEXT("预览划槽"), TEXT("按当前换皮色 / 容差只读统计：换皮槽与本体槽各多少面、每种颜色命中多少面；不改资产"),
+							[this]() { PreviewCurrentSelection(false); })
+					]
+					+ SHorizontalBox::Slot().AutoWidth()
+					[
+						MakeActionButton(TEXT("清空换皮色"), TEXT("清空后自动取面数最多的颜色当换皮色（换主色）"),
+							[this]() { ClearEffectColors(); })
+					]
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 4)
+				[
+					SAssignNew(PaletteBox, SWrapBox).UseAllottedSize(true)
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 4)
+				[
+					SAssignNew(EffectSummaryBlock, STextBlock)
+					.Text(FText::FromString(TEXT("换皮色：（空 → 自动取面数最多的颜色）。先选网格 → 点「读取选中网格色板」→ 点色块。")))
+					.AutoWrapText(true)
+				]
+
 				// 颜色边界预设
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 6, 0, 6)
 				[
-					MakeSectionTitle(TEXT("② 颜色边界（一键盘预设）"))
+					MakeSectionTitle(TEXT("③ 颜色边界（一键预设）"))
 				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 8)
 				[
@@ -432,6 +641,11 @@ void SNibsT08Panel::Construct(const FArguments& InArgs)
 						MakeActionButton(TEXT("覆盖采样 s2"), TEXT("同 s1，后处理 delta 3 / radius 2"),
 							[this]() { ApplyPreset(4); })
 					]
+					+ SWrapBox::Slot().Padding(0, 0, 6, 4)
+					[
+						MakeActionButton(TEXT("最终（换皮）"), TEXT("覆盖率采样 4×4 + delta 3 / radius 2；槽 0 本体 / 槽 1 换皮（最终投递参数）"),
+							[this]() { ApplyPreset(5); })
+					]
 				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 3)
 				[
@@ -454,7 +668,7 @@ void SNibsT08Panel::Construct(const FArguments& InArgs)
 				// 采样与 UV 参数
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 6, 0, 6)
 				[
-					MakeSectionTitle(TEXT("③ 采样 / UV / 打包参数"))
+					MakeSectionTitle(TEXT("④ 采样 / UV / 打包参数"))
 				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 3)
 				[
@@ -484,12 +698,8 @@ void SNibsT08Panel::Construct(const FArguments& InArgs)
 				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 3)
 				[
-					MakeBoolRow(TEXT("双区槽（效果/本体）"), &FNibsT08BakeOptions::bDualZone,
-						TEXT("拆 T08_Zone_Effect + T08_Zone_Base 两个槽，材质都指向烘焙材质"))
-				]
-				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 3)
-				[
-					MakeIntRow(TEXT("效果区颜色容差"), &FNibsT08BakeOptions::ColorTolerance, 0, 255)
+					MakeBoolRow(TEXT("双区槽（本体/换皮）"), &FNibsT08BakeOptions::bDualZone,
+						TEXT("拆 T08_Body + T08_Skin 两个槽，材质都指向烘焙材质；换皮槽位置见 ②"))
 				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 3)
 				[
@@ -503,7 +713,7 @@ void SNibsT08Panel::Construct(const FArguments& InArgs)
 				// 其他阶段
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 6, 0, 6)
 				[
-					MakeSectionTitle(TEXT("④ 分材质阶段（T-08-A，针对当前目录）"))
+					MakeSectionTitle(TEXT("⑤ 分材质阶段（T-08-A，针对当前目录）"))
 				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 8)
 				[
@@ -538,7 +748,7 @@ void SNibsT08Panel::Construct(const FArguments& InArgs)
 				// 报告
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 6, 0, 6)
 				[
-					MakeSectionTitle(TEXT("⑤ 报告目录"))
+					MakeSectionTitle(TEXT("⑥ 报告目录"))
 				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 8)
 				[

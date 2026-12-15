@@ -1103,19 +1103,25 @@ struct FNibsT08BakeOptions
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
 	int32 BakeSmoothEdgeDelta = 8;
 
-	/** true = 拆 2 个槽（效果区 + 其余），false = 保持原来的单个槽 */
+	/** true = 拆 2 个槽（本体槽 + 换皮槽），false = 保持原来的单个槽 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
 	bool bDualZone = true;
 
-	/** 属于效果区的颜色；为空时取面数最多的颜色 */
+	/** 换皮槽（装被选中颜色=效果区的面）放在哪个材质槽位：0 或 1（默认 1 = 第二个槽位）；另一个槽为本体槽 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
+	int32 SpecialSlotIndex = 1;
+
+	/** 属于换皮槽（效果区）的颜色；为空时取面数最多的颜色 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
 	TArray<FString> EffectZoneColors;
 
+	/** 换皮槽（特殊/效果槽）名字 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
-	FString EffectSlotName = TEXT("T08_Zone_Effect");
+	FString EffectSlotName = TEXT("T08_Skin");
 
+	/** 本体槽名字 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
-	FString BaseSlotName = TEXT("T08_Zone_Base");
+	FString BaseSlotName = TEXT("T08_Body");
 
 	/** 面颜色判定为「属于某个请求色」的通道容差（sRGB 8bit） */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NIBS|T08")
@@ -1152,6 +1158,46 @@ struct FNibsT08BakeResult
 
 	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
 	FString Message;
+};
+
+/** 换皮槽（效果区）划槽预览（只读，不改资产） */
+USTRUCT(BlueprintType)
+struct FNibsT08EffectPreview
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	bool bValid = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString Message;
+
+	/** 命中换皮槽的面数 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 EffectFaces = 0;
+
+	/** 其余（本体槽）面数 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 BaseFaces = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	int32 TotalFaces = 0;
+
+	/** 实际命中的请求色（规范化 #RRGGBB） */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	TArray<FString> MatchedColors;
+
+	/** 请求了但没有任何面命中的颜色 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	TArray<FString> MissingColors;
+
+	/** 各请求色各自命中的面数（与 MatchedColors 一一对应） */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	TArray<int32> MatchedColorFaces;
+
+	/** 实际用于取色的底色贴图 */
+	UPROPERTY(BlueprintReadOnly, Category = "NIBS|T08")
+	FString PaletteTexture;
 };
 
 /** 测试副本复制结果 */

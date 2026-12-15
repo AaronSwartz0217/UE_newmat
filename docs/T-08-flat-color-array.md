@@ -1,6 +1,6 @@
 # T-08 纯色材质数组方案（场景像素材质矫正）
 
-> 状态：T-08.1 审计、T-08.2 颜色表落盘与人工校正、T-08.3 槽位布局预演、T-08.4 父材质与纯色 MI、T-08.5 材质槽重建（应用）已实现并在测试副本上跑通，UV0 重展开与批次回退待实现
+> 状态：T-08.1 ~ T-08.8 已实现并在测试副本上跑通（审计 / 颜色表 / 槽位布局 / 纯色 MI / 槽位重建 / 双区槽 / 全量重展 UV0 + 采样烘焙 / 覆盖率采样 + 便捷面板）；2026-12-15 晚已完成 1518最终 双槽换皮交付、`Char/<怪物名>/{mesh,material,texture}` 目录规范化与 `A_MaterialShader` 元素材质统一，详见第 19 节；批次回退与多通道烘焙待做
 > 关联云文档：T-08 场景像素材质矫正（飞书 wiki）
 > 适用引擎：UE 5.4.4 源码版（`D:/UE54/UnrealEngine-5.4.4-release`）+ 工程 `D:/nibs`
 
@@ -427,7 +427,7 @@ Section 的 `MaterialIndex` 决定用哪个材质槽，而它来自网格描述�
 | `/Game/T08_Baked_Soft` | 柔化首轮验证（WormMonster、ChestMonster） |
 
 待办：
-1. 元素材质 `/Game/T08_Baked/Materials/ELEMENT` 由需求方测试，替换到 `T08_Zone_Effect` 槽。
+1. 元素材质（已统一到 `/Game/A_MaterialShader/ELEMENT`）由需求方测试，替换到 `T08_Zone_Effect` / 换皮槽。
 2. 需要更柔和时把 `BakeSupersampleScale` 调到 3，或叠加 3×3 模糊。
 3. 需要完全等同原资产观感时走 A 路线（采样读 BC 压缩后的平台数据 + 自写 BC 解码）。
 4. 缝位仍需人工确认，腹部等视觉主导面不得切缝（见 13.1 / 13.2）。
@@ -479,7 +479,8 @@ Section 的 `MaterialIndex` 决定用哪个材质槽，而它来自网格描述�
 - 源资产（只读）：`/Game/RPGMonsterWave2PBR/Mesh/<怪物目录>/<怪物名>_SK`，磁盘 `D:\nibs\Content\RPGMonsterWave2PBR\Mesh`
 - 烘焙产物：`/Game/T08_Baked`，磁盘 `D:\nibs\Content\T08_Baked`
 - 每只怪物三件套：`<名>_SK_T08Baked`、`Textures/T_Baked_<名>_SK_T08Baked`、`Materials/M_T08_Baked_<名>_SK_T08Baked`
-- 元素材质：`D:\nibs\Content\T08_Baked\Materials\ELEMENT`
+- 元素材质（统一后唯一正式目录）：`/Game/A_MaterialShader/ELEMENT`（20 个 `M_*`）+ `/Game/A_MaterialShader/UV`（`MF_T08_DualAxisProjection` / `MF_T08_Planar1Tap`），磁盘 `D:\nibs\Content\A_MaterialShader`；旧 `/Game/LDS--NibsFFFFFFFFFFFFFFFFFFF/T08_Baked/Materials/ELEMENT` 仅为历史副本
+- 1518最终 交付目录（2026-12-15 晚起）：`/Game/AIAsset/Char/<怪物名>/{mesh,material,texture}`（9 只怪物，每目录 3 个资产，见第 19 节）
 - 对照版本：`T08_Baked_FlatA`、`T08_Baked_FlatB`、`T08_Baked_Soft`
 
 ### 14.4 脚本与报告
@@ -659,13 +660,83 @@ Section 的 `MaterialIndex` 决定用哪个材质槽，而它来自网格描述�
 ### 18.3 便捷面板（SNibsT08Panel）
 
 - 代码：`Public/NibsT08Panel.h`、`Private/NibsT08Panel.cpp`；`NibsT08Menu.cpp` 注册 NomadTab（ID `NibsT08Panel`）并在 `Tools > NIBS` 增加「打开 T-08 便捷面板」。
-- 面板分区（全部可点击）：
-  1. 展开 + 烘焙：允许写入根文本框、烘焙选中网格 / 当前目录按钮；
-  2. 颜色边界：5 个预设按钮——现版 d8/r3、均衡 d3/r3、柔化 d3/r5、覆盖采样 s1(d3/r1)、覆盖采样 s2(d3/r2)；覆盖率加权采样开关、子采样 N、平滑半径、边界阈值；
-  3. 采样 / UV / 打包参数：贴图边长、UV 间距、超采样倍率、2×2 超采样、小面平铺及其阈值、双区槽、效果区容差、图表迭代/代价；
-  4. 分材质阶段：审计、生成颜色表、生成纯色材质、探测槽位重建、应用槽位重建（针对当前目录）；
-  5. 报告目录：打开烘焙报告 / 审计输出；底部状态栏显示每次执行结果。
+- 面板分区（全部可点击，① ~ ⑥）：
+  1. ① 展开 + 烘焙：允许写入根文本框、烘焙选中网格 / 当前目录按钮；
+  2. ② 换皮槽（换皮槽位 0/1、容差 0~64、「读取选中网格色板」→ 彩色色块按钮（`#HEX · 面数`，已选显示 `[已选]`）、「预览划槽」、「清空换皮色」）；
+  3. ③ 颜色边界：6 个预设按钮——现版 d8/r3、均衡 d3/r3、柔化 d3/r5、覆盖采样 s1(d3/r1)、覆盖采样 s2(d3/r2)、最终（换皮）（4×4 + d3/r2 + 槽 1 换皮 + 容差 8）；覆盖率加权采样开关、子采样 N、平滑半径、边界阈值；默认容差已改为 8；
+  4. ④ 采样 / UV / 打包参数：贴图边长、UV 间距、超采样倍率、2×2 超采样、小面平铺及其阈值、双区槽（`T08_Body` + `T08_Skin`）、效果区容差、图表迭代/代价；
+  5. ⑤ 分材质阶段：审计、生成颜色表、生成纯色材质、探测槽位重建、应用槽位重建（针对当前目录）；
+  6. ⑥ 报告目录：打开烘焙报告 / 审计输出；底部状态栏显示每次执行结果。
 - 展开方式：编辑器菜单 `Tools > NIBS > 打开 T-08 便捷面板`（可停靠）。
+
+## 19. 1518最终 双槽换皮、目录规范化与 custom 材质统一（2026-12-15 晚）
+
+### 19.1 目标与最终参数
+
+- 以 `/Game/NibsFFFFFFFFFFFFFFFFFFF/xxxx` 的 9 只怪物为源，按位置独立复制烘焙到新的 `1518最终`（不引用旧版本子目录）。
+- 固定双槽：`T08_Body`（本体）+ `T08_Skin`（换皮）；换皮槽位置可指定（`SpecialSlotIndex=0/1`，默认 1）；换皮色从所选骨骼网格自带材质引用的贴图色板中点击选取（`EffectZoneColors`），容差 `ColorTolerance=8`。
+- 最终参数：贴图 1024、padding 6、覆盖率采样 4×4 双线性（`bBakeCoverageSampling=true`、`BakeCoverageSubsamples=4`）、边界平滑 `BakeSmoothEdgeDelta=3` / `BakeSmoothRadius=2`、双区槽开、容差 8。
+- 新增只读接口：`UNibsT08UnwrapLibrary::PreviewSpecialZone`（按当前换皮色 / 容差统计换皮/本体面数与逐色命中）、`CollectPaletteSwatches`（读取网格自带材质贴图色板及各自面数），与烘焙共用同一套划槽判定。
+- 烘焙自检：重建后按材质槽汇总渲染 Section 三角数，与划槽三角数比对并写入 warnings（9 只均无槽位告警）。槽位映射依赖 `ImportedMaterialSlotName`，顺序为 `[T08_Body, T08_Skin]`（或交换）。
+
+### 19.2 烘焙结果（9 只，全部 2 槽）
+
+| 怪物 | 换皮面 / 本体面 | UV 岛 | 覆盖率 | 颜色自检 | 退化三角 | 槽位 |
+|---|---|---|---|---|---|---|
+| Beholder_SK | 1115 / 900 | 82 | 58.3% | 1714/2015 | — | T08_Body, T08_Skin |
+| ChestMonster_SK | 681 / 1102 | 175 | 53.7% | 1464/1783 | — | T08_Body, T08_Skin |
+| FlyingDemon_SK | 3904 / 2506 | 217 | 49.7% | 5666/6406 | 8 | T08_Body, T08_Skin |
+| SK_BlueSlime | 2424 / 896 | 122 | 56.6% | 2721/3320 | — | T08_Body, T08_Skin |
+| SK_FlameKnight | 3054 / 4964 | 403 | 44.1% | 7479/7722 | 429 | T08_Body, T08_Skin |
+| SK_LittleDemon | 2908 / 3914 | 233 | 53.2% | 5266/6748 | 207 | T08_Body, T08_Skin |
+| SK_SkeletonMage1 | 3034 / 2068 | 144 | 52.1% | 4711/5083 | 18 | T08_Body, T08_Skin |
+| SK_StarFish | 860 / 3392 | 115 | 57.7% | 3893/4240 | — | T08_Body, T08_Skin |
+| WormMonster_SK | 601 / 1649 | 127 | 64.5% | 1956/2250 | — | T08_Body, T08_Skin |
+
+说明：覆盖率采样下颜色自检按「质心所在纹素 vs 旧 UV 最近邻色」口径会出现中间色差异（不是 100%），属采样语义差异；退化三角未烘进贴图，只告警不拦截。
+
+已知待确认：`SK_LittleDemon` 原场景同时覆盖 `M_Huo_01` 与 `M_Jinshu_01`，两槽方案只保留 `M_Huo_01`，290 面金属色会显示为火材质；如需保留金属表现需加第三槽或把金属色面排除出换皮槽。
+
+### 19.3 目录规范化（按怪物名）
+
+规范对齐 `Char/machinery`、`Char/Maxituan`：`/Game/AIAsset/Char/<怪物名>/{mesh, material, texture}`，每个怪物目录恰好 3 个资产：
+
+| 怪物目录 | mesh | material | texture |
+|---|---|---|---|
+| Beholder | Beholder_SK | M_T08_Baked_Beholder_SK | T_Baked_Beholder_SK |
+| ChestMonster | ChestMonster_SK | M_T08_Baked_ChestMonster_SK | T_Baked_ChestMonster_SK |
+| FlyingDemon | FlyingDemon_SK | M_T08_Baked_FlyingDemon_SK | T_Baked_FlyingDemon_SK |
+| BlueSlime | SK_BlueSlime | M_T08_Baked_SK_BlueSlime | T_Baked_SK_BlueSlime |
+| FlameKnight | SK_FlameKnight | M_T08_Baked_SK_FlameKnight | T_Baked_SK_FlameKnight |
+| LittleDemon | SK_LittleDemon | M_T08_Baked_SK_LittleDemon | T_Baked_SK_LittleDemon |
+| SkeletonMage1 | SK_SkeletonMage1 | M_T08_Baked_SK_SkeletonMage1 | T_Baked_SK_SkeletonMage1 |
+| StarFish | SK_StarFish | M_T08_Baked_SK_StarFish | T_Baked_SK_StarFish |
+| WormMonster | WormMonster_SK | M_T08_Baked_WormMonster_SK | T_Baked_WormMonster_SK |
+
+- 场景 `/Game/LDS--NibsFFFFFFFFFFFFFFFFFFF/Untitled` 中 18 个 actor 已指向新路径（9 个 `SkeletalMeshActor_26~34` 带元素材质覆盖，9 个 `64/85~92` 无覆盖），9 个元素覆盖均为 `/Game/A_MaterialShader/ELEMENT/<M_*>`, 槽位 `[None, M_*]`。
+- 校验：9×3 资产可加载；每个材质仅依赖本怪物 `texture/T_Baked_*`；网格双槽 `T08_Body / T08_Skin` 指向本怪物材质；地图 0 空引用；旧 `Char/1`、`Char/1518最终` 目录与重定向器已清除。
+- SVN：`Content/AIAsset/Char/<9 个怪物目录>` 共 63 条 `A`（9 目录 + 27 子目录 + 27 uasset），提交 r666「怪物更新」；场景 `Untitled.umap` 所在 `Content/LDS--Nibs...` 目录未纳管，需单独 `svn add` 才能纳入版本管理。
+
+### 19.4 custom（元素）材质统一
+
+- 统一目标：`/Game/A_MaterialShader/ELEMENT`（20 个 `M_*` 元素材质）+ `/Game/A_MaterialShader/UV`（`MF_T08_DualAxisProjection`、`MF_T08_Planar1Tap`）作为唯一正式一套。
+- 处理：`relink_amat.py` 把材质图内 21 处对旧 `/Game/LDS--.../T08_Baked/Materials/ELEMENT`、`UV` 的依赖改到 `/Game/A_MaterialShader/*`；场景 9 处 override 材质切到新 ELEMENT。
+- 复检（`verify_unify.py` → `verify_unify.json`，新进程）：`A_MaterialShader` 22/22 可加载，对旧 `/Game/LDS--`、`/Game/Nibs` 路径依赖 0 处；场景 9/9 override 指向新 ELEMENT、0 坏引用；成品 9 网格无 `/T08_Baked/`、`/NibsT08` 旧依赖。
+- 遗留：旧 ELEMENT 副本仅被测试图 `/Game/LDS--.../T08_Baked/test` 引用——10 个 actor 的 override 用了旧 `M_Electric_01`（`SkeletalMeshActor_2/10~17/19`），改到新 `M_Electric_01` 或清空后即可删除旧目录。
+
+### 19.5 面板变动（SNibsT08Panel）
+
+- 新增 ② 换皮槽区块：换皮槽位（0/1）、容差（0~64）、读取选中网格色板、色块按钮（`#HEX · 面数`，已选显示 `[已选]`）、预览划槽、清空换皮色；原 ②~⑤ 顺延为 ③~⑥。
+- 新增预设「最终（换皮）」：覆盖率采样 4×4 + delta 3 / radius 2 + 槽 1 换皮 + 容差 8；面板默认参数也改为上述最终参数（默认容差 12 → 8）。
+- 双区槽参数改为 `T08_Body` + `T08_Skin`（材质都指向烘焙材质）；换皮槽位置见 ②。
+- 色块按钮使用 `SBorder + WhiteBrush` 着色，避免 `SButton` 的 `ButtonColor` 不稳定问题。
+
+### 19.6 复现脚本（本仓库 `Scripts/`）
+
+- `preview_1518.py`（容差 4/8/12 预览）、`bake_1518.py`（9 只双槽烘焙）、`verify_1518.py`、`recheck_1518.py`、`verify_slot_mapping_1518.py`
+- `update_umap_1518.py`（场景 9 个 actor 换网格与覆盖）、`inspect_amat.py`、`relink_amat.py`、`verify_unify.py`
+- `split_char_by_monster.py`、`final_verify_split.py`（按怪物名拆分与最终校验）
+- 注意：`bake_1518.py` 的 `DST_DIR` / 配置路径仍指向历史目录 `/Game/NibsFFFFFFFFFFFFFFFFFFF/1518最终` 与 `Saved/NibsT08/umap_element_skin_config.json`，若要按新目录规范重烘需改到 `Char/<怪物名>/{mesh,material,texture}`。
 
 ## 附录 A：关键 API 索引
 
