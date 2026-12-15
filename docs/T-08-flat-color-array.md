@@ -416,6 +416,22 @@ Section 的 `MaterialIndex` 决定用哪个材质槽，而它来自网格描述�
 
 新增参数：`FaceFlatAreaThreshold`（默认 1.5 纹素）、`bSupersampleBake`（默认开）、`BakeSupersampleScale`（默认 2）、`bGenerateMips`（默认开）。
 
+### 13.11 最终交付状态（2026-12-15）
+
+10 只怪物全部按最终参数（混合采样 + 压缩柔化模拟 + mip）重烘到 `/Game/T08_Baked`，源目录未动，颜色自检 10 只全部 100%。逐只数据见 13.9，柔化前后差异见 13.10。
+
+| 版本目录 | 内容 |
+|---|---|
+| `/Game/T08_Baked` | 最终版（混合采样 + 柔化 + mip） |
+| `/Game/T08_Baked_FlatA`、`/Game/T08_Baked_FlatB` | 纯按面量化版（WormMonster 1024 / 2048），用于对比柔化前后观感 |
+| `/Game/T08_Baked_Soft` | 柔化首轮验证（WormMonster、ChestMonster） |
+
+待办：
+1. 元素材质 `/Game/T08_Baked/Materials/ELEMENT` 由需求方测试，替换到 `T08_Zone_Effect` 槽。
+2. 需要更柔和时把 `BakeSupersampleScale` 调到 3，或叠加 3×3 模糊。
+3. 需要完全等同原资产观感时走 A 路线（采样读 BC 压缩后的平台数据 + 自写 BC 解码）。
+4. 缝位仍需人工确认，腹部等视觉主导面不得切缝（见 13.1 / 13.2）。
+
 ## 附录 A：关键 API 索引
 
 | 用途 | 位置 |
