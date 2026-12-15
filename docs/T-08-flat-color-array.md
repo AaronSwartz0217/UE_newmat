@@ -510,6 +510,34 @@ Section 的 `MaterialIndex` 决定用哪个材质槽，而它来自网格描述�
 - 代码快照与本地 `D:\nibs\Source\NibsMeshTools` 一致，按需提供打包或分支
 - 与飞书云文档《12141 T-08 像素材质矫正（12-14）》保持同步
 
+## 15. 效果不符的根因（2026-12-15 复查）
+
+结论：当前烘焙结果与原版差距明显，主因不是 UV 或过渡平滑，而是材质通道只烘了 1 个、丢了 3 个。
+
+### 15.1 原材质实际连线（`/Game/RPGMonsterWave2PBR/Materials/DefaultPBR_MAT`）
+
+| 通道 | 来源贴图 | 输出引脚 | 当前烘焙是否保留 |
+|---|---|---|---|
+| BaseColor | `PBR_Default_BaseColor_TEX` | RGB | 保留 |
+| Metallic | `RAM_TEX` | B | 丢失 |
+| Roughness | `RAM_TEX` | R | 丢失 |
+| Emissive | `Emissive_TEX` × 常量 | RGB | 丢失 |
+| Normal / AO / Opacity | 无 | — | 本来没有 |
+
+### 15.2 直接后果
+
+1. Emissive 丢失：火、冰、电、水晶类怪物原本会发光，现在完全不亮，最直观的差异。
+2. Roughness / Metallic 丢失：退化为默认值（0.5 / 0），表面从有区分度变成统一哑光塑料感。
+3. 因此无论 UV 怎么优化、过渡怎么平滑，都不可能接近原版。
+
+### 15.3 两条可选路径
+
+- **路径 A：多通道烘焙**。同一套新 UV 再烘 `Emissive` 与 `RAM` 两张贴图（RAM：R=粗糙度、B=金属度，sRGB 关闭），烘焙材质用三个采样器分别接 BaseColor / Emissive / RAM.R / RAM.B，并保留原材质 emissive 乘数。外观接近原版，代价是每只怪物 3 张贴图。
+- **路径 B：不烘底图，保留原材质与原 UV**。非效果区继续用原像素 UV + `DefaultPBR_MAT`（外观 100% 一致），只有效果区换成平面投影的元素材质（`MF_T08_DualAxisProjection` / `MF_T08_Planar1Tap`）。代价是放弃「连续 UV」目标，但资产最省、观感零损失。
+- 两条可混合：非效果区走 B，效果区单独用平面投影元素材质。
+
+待决策：选 A（接近原版、多两张贴图）还是 B/混合（零损失、放弃连续 UV）。决策前不再改动 `/Game/T08_Baked` 的现有产物。
+
 ## 附录 A：关键 API 索引
 
 | 用途 | 位置 |
