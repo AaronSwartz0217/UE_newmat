@@ -131,6 +131,11 @@ JSON 字段名是 lowerCamelCase（`assetPath`、`colors`、`overrides`、`bExcl
 - 校验：槽数 = 渲染 Section 数；MI `BaseColor` 与槽名 HEX 一致（0 处不符）；各槽面数之和 = 网格三角形数；网格描述法线与 `xxxx` 平均差 0~0.009°（5° 内 100%）；源 `xxxx` mtime 未变；
 - 注意：`apply_slot_rebuild` 会强制 `bApply=true`（只探测请用 `probe_slot_rebuild`）；**不要对已拆槽资产重复调用**，槽材质变成纯色 MI 后再跑会因找不到原调色板贴图（Wave4 的 `T_BasecolorDefault` 不在允许根内）而跳过。
 
+### T-08.8 覆盖率采样 + 便捷面板（2026-12-15）
+
+- 覆盖率加权采样：`bBakeCoverageSampling` / `BakeCoverageSubsamples`（默认 4×4，双线性 + 线性空间平均，关闭众数门与按面平铺）；ChestMonster 对照输出 `/Game/NibsFFFFFFFFFFFFFFFFFFF/1359`（s0/s1/s2）。
+- 便捷面板：`Public/NibsT08Panel.h` + `Private/NibsT08Panel.cpp`，`Tools > NIBS > 打开 T-08 便捷面板`；含展开烘焙按钮、5 个边界预设、采样/UV 参数、分材质阶段按钮、报告入口与状态栏。
+
 ### 后续
 
 - T-08.8 多通道烘焙：Metallic / Roughness / Emissive（源材质 `DefaultPBR_MAT` 四通道，目前烘焙材质只接 BaseColor）
