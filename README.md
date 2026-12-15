@@ -136,6 +136,11 @@ JSON 字段名是 lowerCamelCase（`assetPath`、`colors`、`overrides`、`bExcl
 - 覆盖率加权采样：`bBakeCoverageSampling` / `BakeCoverageSubsamples`（默认 4×4，双线性 + 线性空间平均，关闭众数门与按面平铺）；ChestMonster 对照输出 `/Game/NibsFFFFFFFFFFFFFFFFFFF/1359`（s0/s1/s2）。
 - 便捷面板：`Public/NibsT08Panel.h` + `Private/NibsT08Panel.cpp`，`Tools > NIBS > 打开 T-08 便捷面板`；含展开烘焙按钮、5 个边界预设、采样/UV 参数、分材质阶段按钮、报告入口与状态栏。
 
+### T-08.8 覆盖率采样 + 便捷面板（2026-12-15）
+
+- 覆盖率加权采样：`bBakeCoverageSampling` / `BakeCoverageSubsamples`（默认 4×4，双线性 + 线性空间平均，关闭众数门与按面平铺）；ChestMonster 对照输出 `/Game/NibsFFFFFFFFFFFFFFFFFFF/1359`（s0/s1/s2）。
+- 便捷面板：`Public/NibsT08Panel.h` + `Private/NibsT08Panel.cpp`，`Tools > NIBS > 打开 T-08 便捷面板`；含展开烘焙按钮、5 个边界预设、采样/UV 参数、分材质阶段按钮、报告入口与状态栏。
+
 ### 后续
 
 - T-08.8 多通道烘焙：Metallic / Roughness / Emissive（源材质 `DefaultPBR_MAT` 四通道，目前烘焙材质只接 BaseColor）
